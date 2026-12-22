@@ -177,7 +177,7 @@ final class LocalMediaProxy {
             payload.append(headerData)
         }
         payload.append(bodyData)
-        connection.send(content: payload, contentLength: payload.count, isComplete: true, completion: .contentProcessed { _ in
+        connection.send(content: payload, isComplete: true, completion: .contentProcessed { _ in
             connection.cancel()
         })
     }
@@ -272,7 +272,7 @@ private final class ProxyStreamer: NSObject, URLSessionDataDelegate {
         session.finishTasksAndInvalidate()
         let target = connection
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.08) {
-            target.send(content: nil, contentLength: 0, isComplete: true, completion: .contentProcessed { _ in
+            target.send(content: nil, isComplete: true, completion: .contentProcessed { _ in
                 target.cancel()
             })
         }
