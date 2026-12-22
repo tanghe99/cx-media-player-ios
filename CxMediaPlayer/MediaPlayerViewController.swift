@@ -29,9 +29,6 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     private let titleLabel = UILabel()
     private let backButton = UIButton(type: .system)
     private let moreButton = UIButton(type: .system)
-    private let sideStack = UIStackView()
-    private let lockButton = UIButton(type: .system)
-    private let collapseButton = UIButton(type: .system)
     private let bottomPanel = UIView()
     private let positionLabel = UILabel()
     private let durationLabel = UILabel()
@@ -46,8 +43,6 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     private let shuffleButton = UIButton(type: .system)
     private let fitButton = UIButton(type: .system)
     private let rotateButton = UIButton(type: .system)
-    private var isScreenLocked = false
-    private var isPanelCollapsed = false
     private var videoShuffle = false
 
     // MARK: 亮度/音量显示条
@@ -276,19 +271,6 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         topBar.addSubview(titleLabel)
         topBar.addSubview(moreButton)
 
-        // MARK: 右侧悬浮：锁定 / 收起
-        styleGlassCircleButton(lockButton, symbol: "lock.open")
-        lockButton.addTarget(self, action: #selector(lockTapped), for: .touchUpInside)
-        styleGlassCircleButton(collapseButton, symbol: "chevron.down")
-        collapseButton.addTarget(self, action: #selector(collapseTapped), for: .touchUpInside)
-        sideStack.axis = .vertical
-        sideStack.alignment = .center
-        sideStack.spacing = 12
-        sideStack.translatesAutoresizingMaskIntoConstraints = false
-        sideStack.addArrangedSubview(lockButton)
-        sideStack.addArrangedSubview(collapseButton)
-        controlsContainer.addSubview(sideStack)
-
         // MARK: 底部面板：全宽渐变（进度 + 功能行 + 传输行）
         bottomPanel.backgroundColor = .clear
         bottomPanel.translatesAutoresizingMaskIntoConstraints = false
@@ -398,13 +380,6 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             titleLabel.leadingAnchor.constraint(equalTo: backButton.trailingAnchor, constant: 4),
             titleLabel.trailingAnchor.constraint(equalTo: moreButton.leadingAnchor, constant: -8),
             titleLabel.centerYAnchor.constraint(equalTo: backButton.centerYAnchor),
-
-            sideStack.trailingAnchor.constraint(equalTo: controlsContainer.trailingAnchor, constant: -12),
-            sideStack.bottomAnchor.constraint(equalTo: bottomPanel.topAnchor, constant: -8),
-            lockButton.widthAnchor.constraint(equalToConstant: 44),
-            lockButton.heightAnchor.constraint(equalToConstant: 44),
-            collapseButton.widthAnchor.constraint(equalToConstant: 44),
-            collapseButton.heightAnchor.constraint(equalToConstant: 44),
 
             bottomPanel.leadingAnchor.constraint(equalTo: controlsContainer.leadingAnchor),
             bottomPanel.trailingAnchor.constraint(equalTo: controlsContainer.trailingAnchor),
@@ -572,33 +547,6 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         button.heightAnchor.constraint(equalToConstant: 42).isActive = true
     }
 
-    private func styleGlassCircleButton(_ button: UIButton, symbol: String) {
-        let diameter: CGFloat = 44
-        let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
-        blur.isUserInteractionEnabled = false
-        blur.layer.cornerRadius = diameter / 2
-        blur.clipsToBounds = true
-        blur.translatesAutoresizingMaskIntoConstraints = false
-        button.insertSubview(blur, at: 0)
-        NSLayoutConstraint.activate([
-            blur.leadingAnchor.constraint(equalTo: button.leadingAnchor),
-            blur.trailingAnchor.constraint(equalTo: button.trailingAnchor),
-            blur.topAnchor.constraint(equalTo: button.topAnchor),
-            blur.bottomAnchor.constraint(equalTo: button.bottomAnchor)
-        ])
-        button.layer.cornerRadius = diameter / 2
-        button.layer.borderWidth = 0.8
-        button.layer.borderColor = UIColor(white: 1, alpha: 0.20).cgColor
-        button.layer.shadowColor = UIColor.black.cgColor
-        button.layer.shadowOpacity = 0.25
-        button.layer.shadowRadius = 6
-        button.layer.shadowOffset = CGSize(width: 0, height: 2)
-        let config = UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)
-        button.setImage(UIImage(systemName: symbol, withConfiguration: config), for: .normal)
-        button.tintColor = .white
-        button.translatesAutoresizingMaskIntoConstraints = false
-    }
-
     private static func circleImage(diameter: CGFloat, color: UIColor) -> UIImage {
         let size = CGSize(width: diameter, height: diameter)
         let renderer = UIGraphicsImageRenderer(size: size)
@@ -641,7 +589,6 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         guard let touched = touch.view else { return false }
         if touched is UIControl { return true }
         if isDescendant(touched, of: bottomPanel) || isDescendant(touched, of: topBar) { return true }
-        if isDescendant(touched, of: sideStack) { return true }
         // 向上查找是否为某个 UIControl 的子视图（如按钮里的毛玻璃）
         var current: UIView? = touched
         while let v = current {
@@ -667,7 +614,6 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        if isScreenLocked { return false }
         if gestureRecognizer is UIPanGestureRecognizer {
             if isZoomedContent { return true }
             return zoomScale <= 1.01
@@ -682,7 +628,6 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     }
 
     @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
-        if isScreenLocked { return }
         let menuOnScreen = controlsVisible && !controlsContainer.isHidden && controlsContainer.alpha > 0.5
         if menuOnScreen {
             setControlsVisible(false, animated: true)
@@ -997,7 +942,6 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             self.controlsContainer.alpha = visible ? 1 : 0
             self.bottomPanel.transform = visible ? .identity : CGAffineTransform(translationX: 0, y: 14)
             self.topBar.transform = visible ? .identity : CGAffineTransform(translationX: 0, y: -10)
-            self.sideStack.alpha = visible ? 1 : 0
         }
         let complete: (Bool) -> Void = { [weak self] _ in
             guard let self = self, self.controlsAnimationGeneration == generation else { return }
@@ -1276,10 +1220,6 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         resourceLoader = nil
         hideLoadingOverlay()
 
-        isPanelCollapsed = false
-        collapseButton.setImage(UIImage(systemName: "chevron.down",
-                                        withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)),
-                                for: .normal)
         refreshPanelVisibility()
         progressSlider.value = 0
         positionLabel.text = "00:00"
@@ -1674,36 +1614,6 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         presentSlideshowOptions()
     }
 
-    @objc private func lockTapped() {
-        isScreenLocked.toggle()
-        let config = UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)
-        lockButton.setImage(UIImage(systemName: isScreenLocked ? "lock.fill" : "lock.open", withConfiguration: config), for: .normal)
-        lockButton.tintColor = isScreenLocked ? accentColor : .white
-        refreshPanelVisibility()
-        if isScreenLocked {
-            cancelAutoHide()
-        } else {
-            setControlsVisible(true, animated: true)
-        }
-    }
-
-    @objc private func collapseTapped() {
-        guard !isScreenLocked else { return }
-        isPanelCollapsed.toggle()
-        let symbol = isPanelCollapsed ? "chevron.up" : "chevron.down"
-        collapseButton.setImage(UIImage(systemName: symbol,
-                                        withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)),
-                                for: .normal)
-        UIView.animate(withDuration: 0.2, animations: {
-            self.bottomPanel.alpha = self.isPanelCollapsed ? 0 : 1
-        }, completion: { _ in
-            self.refreshPanelVisibility()
-            if !self.isPanelCollapsed && !self.isScreenLocked {
-                self.scheduleAutoHide()
-            }
-        })
-    }
-
     @objc private func shuffleTapped() {
         videoShuffle.toggle()
         UserDefaults.standard.set(videoShuffle, forKey: "video_shuffle")
@@ -1712,11 +1622,9 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     }
 
     private func refreshPanelVisibility() {
-        let showPanel = isCurrentItemVideo && !isScreenLocked && !isPanelCollapsed
-        bottomPanel.isHidden = !showPanel
-        bottomPanel.alpha = isPanelCollapsed ? 0 : 1
-        topBar.isHidden = isScreenLocked
-        collapseButton.isHidden = isScreenLocked
+        bottomPanel.isHidden = !isCurrentItemVideo
+        bottomPanel.alpha = 1
+        topBar.isHidden = false
     }
 
     private func advanceSlideshow() {
