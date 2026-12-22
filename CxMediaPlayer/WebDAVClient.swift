@@ -17,15 +17,47 @@ final class WebDAVClient {
         return ["Authorization": authHeader]
     }
 
-    init?(baseURLString: String, username: String, password: String) {
-        var value = baseURLString.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// 清洗用户输入的地址：全角转半角、去空白/零宽字符、补全协议头、兼容 webdav:// 写法。
+    static func sanitizeAddress(_ input: String) -> String {
+        var value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 全角字符、全角标点归一化为半角
+        value = value.precomposedStringWithCompatibilityMapping
+        // 去掉所有空白字符与零宽字符（中文输入法常带入）
+        let junk = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{200B}\u{FEFF}\u{00A0}"))
+        value = value.components(separatedBy: junk).joined()
+        // 协议别名
+        let lower = value.lowercased()
+        if lower.hasPrefix("webdav://") {
+            value = "http://" + value.dropFirst("webdav://".count)
+        } else if lower.hasPrefix("dav://") {
+            value = "http://" + value.dropFirst("dav://".count)
+        } else if lower.hasPrefix("davs://") {
+            value = "https://" + value.dropFirst("davs://".count)
+        }
+        // 没写协议头则默认 http
+        if !value.contains("://") {
+            value = "http://" + value
+        }
         while value.hasSuffix("/") {
             value.removeLast()
         }
-        guard let url = URL(string: value),
+        return value
+    }
+
+    init?(baseURLString: String, username: String, password: String) {
+        let value = WebDAVClient.sanitizeAddress(baseURLString)
+        var parsed: URL?
+        if let url = URL(string: value) {
+            parsed = url
+        } else if let encoded = value.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+                  let url = URL(string: encoded) {
+            parsed = url
+        }
+        guard let url = parsed,
               let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https",
-              url.host != nil else {
+              let host = url.host,
+              !host.isEmpty else {
             return nil
         }
         self.baseURL = url
@@ -71,7 +103,9 @@ final class WebDAVClient {
         URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
             guard let self = self else { return }
             if let error = error {
-                DispatchQueue.main.async { completion(.failure(error)) }
+                let err = NSError(domain: "WebDAV", code: (error as NSError).code,
+                                  userInfo: [NSLocalizedDescriptionKey: "无法连接 \(requestURL.absoluteString)：\(error.localizedDescription)"])
+                DispatchQueue.main.async { completion(.failure(err)) }
                 return
             }
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0

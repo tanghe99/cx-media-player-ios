@@ -264,10 +264,12 @@ final class FileBrowserViewController: UIViewController, UITableViewDataSource, 
             let user = (fields.count > 1 ? fields[1].text : nil) ?? ""
             let pass = (fields.count > 2 ? fields[2].text : nil) ?? ""
             guard let client = WebDAVClient(baseURLString: address, username: user, password: pass) else {
-                self.presentError("请输入正确的 WebDAV 地址，例如 http://192.168.1.10:8089")
+                let shown = address.trimmingCharacters(in: .whitespacesAndNewlines)
+                let detail = shown.isEmpty ? "地址为空。" : "收到的是：\(shown)"
+                self.presentError("请输入正确的 WebDAV 地址，例如 http://192.168.1.10:8089\n\(detail)")
                 return
             }
-            defaults.set(address, forKey: "webdav_url")
+            defaults.set(client.baseURL.absoluteString, forKey: "webdav_url")
             defaults.set(user, forKey: "webdav_user")
             defaults.set(pass, forKey: "webdav_pass")
             let vc = FileBrowserViewController(client: client, path: "")
