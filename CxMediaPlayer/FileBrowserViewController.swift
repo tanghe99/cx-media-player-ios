@@ -144,8 +144,14 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDataSou
         let width = collectionView.bounds.width > 0 ? collectionView.bounds.width : view.bounds.width
         switch settings.viewMode {
         case .grid:
-            let columns: CGFloat = width > 600 ? 5 : 3
-            let spacing: CGFloat = 8
+            // 小图 / 大图：小图排更多列，大图缩少列数
+            let columns: CGFloat
+            if width > 600 {
+                columns = settings.largeThumbnails ? 4 : 6
+            } else {
+                columns = settings.largeThumbnails ? 3 : 4
+            }
+            let spacing: CGFloat = settings.largeThumbnails ? 8 : 6
             let inset: CGFloat = 8
             let itemWidth = floor((width - inset * 2 - spacing * (columns - 1)) / columns)
             let itemHeight = max(60, itemWidth) + (settings.hideFileName ? 4 : 24)
@@ -446,6 +452,7 @@ private final class FileEntryCell: UICollectionViewCell {
     private let detailLabel = UILabel()
     private var mode: FileViewMode = .grid
     private var hideFileName = false
+    private var largeThumb = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -469,6 +476,7 @@ private final class FileEntryCell: UICollectionViewCell {
     func configure(entry: FileEntry, image: UIImage?, settings: FileViewSettings) {
         mode = settings.viewMode
         hideFileName = settings.hideFileName
+        largeThumb = settings.largeThumbnails
 
         nameLabel.text = entry.name
         nameLabel.isHidden = hideFileName
@@ -552,14 +560,14 @@ private final class FileEntryCell: UICollectionViewCell {
                 detailLabel.frame = .zero
             }
         case .list:
-            let side: CGFloat = 44
+            let side: CGFloat = largeThumb ? 54 : 40
             thumbView.frame = CGRect(x: 16, y: (height - side) / 2, width: side, height: side)
             let textX: CGFloat = 16 + side + 12
             let textWidth = max(0, width - textX - 12)
             nameLabel.frame = CGRect(x: textX, y: height / 2 - 21, width: textWidth, height: 21)
             detailLabel.frame = CGRect(x: textX, y: height / 2 + 1, width: textWidth, height: 18)
         case .compact:
-            let side: CGFloat = 26
+            let side: CGFloat = largeThumb ? 32 : 24
             thumbView.frame = CGRect(x: 16, y: (height - side) / 2, width: side, height: side)
             let textX: CGFloat = 16 + side + 12
             nameLabel.frame = CGRect(x: textX, y: 0, width: max(0, width - textX - 12), height: height)

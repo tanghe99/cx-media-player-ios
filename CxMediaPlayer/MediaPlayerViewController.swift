@@ -88,6 +88,8 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     // MARK: Controls auto-hide
     private var controlsVisible = true
     private var controlsHideTimer: Timer?
+    private var hasShownInitialControls = false
+    private var isPinching = false
 
     // MARK: Slideshow
     private var slideshowActive = false
@@ -496,7 +498,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
 
     private func setupGestures() {
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
-        pan.maximumNumberOfTouches = 1
+        pan.maximumNumberOfTouches = 2
         pan.delegate = self
         view.addGestureRecognizer(pan)
 
@@ -580,6 +582,8 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         switch gesture.state {
         case .began:
             panMode = .undecided
+            imageView.layer.removeAllAnimations()
+            playerContainer.layer.removeAllAnimations()
             panStartBrightness = currentBrightness()
             panStartVolume = player?.volume ?? lastVolume
             panStartTranslation = zoomTranslation
@@ -587,8 +591,12 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
                 panMode = .zoomPan
             }
         case .changed:
-            // 双指正在缩放时，取消单指拖动逻辑，避免误触亮度/音量/翻页
-            if gesture.numberOfTouches >= 2 {
+            if isPinching {
+                // 正在双指缩放中，平移交给缩放手势的锚点计算，避免叠加位移抖动
+                return
+            }
+            if gesture.numberOfTouches >= 2 && !isZoomedContent {
+                // 未放大时出现双指，取消单指拖动，避免误触亮度/音量/翻页
                 if panMode == .page {
                     stageView.transform = .identity
                 }
@@ -678,8 +686,22 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
                     }
                 }
             } else if panMode == .zoomPan {
-                zoomTranslation = clampedZoomTranslation(zoomTranslation, scale: zoomScale)
-                applyZoomTransform()
+                let velocity = gesture.velocity(in: view)
+                let speed = hypot(velocity.x, velocity.y)
+                if speed > 80 {
+                    // 松手后带一点惯性继续滑动，限制在画面边界内
+                    let projected = CGPoint(x: panStartTranslation.x + translation.x + velocity.x * 0.16,
+                                            y: panStartTranslation.y + translation.y + velocity.y * 0.16)
+                    let target = clampedZoomTranslation(projected, scale: zoomScale)
+                    UIView.animate(withDuration: 0.30, delay: 0,
+                                   options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
+                        self.zoomTranslation = target
+                        self.applyZoomTransform()
+                    }
+                } else {
+                    zoomTranslation = clampedZoomTranslation(zoomTranslation, scale: zoomScale)
+                    applyZoomTransform()
+                }
             }
             panMode = .none
         default:
@@ -694,8 +716,11 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         let center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
         switch gesture.state {
         case .began:
+            isPinching = true
             panMode = .none
             stageView.transform = .identity
+            imageView.layer.removeAllAnimations()
+            playerContainer.layer.removeAllAnimations()
             if controlsVisible {
                 setControlsVisible(false, animated: true)
             }
@@ -721,6 +746,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             zoomTranslation = clampedZoomTranslation(CGPoint(x: tx, y: ty), scale: newScale)
             applyZoomTransform()
         case .ended, .cancelled, .failed:
+            isPinching = false
             if zoomScale <= 1.02 {
                 resetZoom()
             } else {
@@ -741,11 +767,14 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     private func applyZoomTransform() {
         let transform = CGAffineTransform(translationX: zoomTranslation.x, y: zoomTranslation.y)
             .scaledBy(x: zoomScale, y: zoomScale)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         if isCurrentItemVideo {
             playerContainer.transform = transform
         } else {
             imageView.transform = transform
         }
+        CATransaction.commit()
     }
 
     private func resetZoom() {
@@ -802,7 +831,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
 
     private func setControlsVisible(_ visible: Bool, animated: Bool) {
         if controlsVisible == visible && controlsContainer.isHidden == !visible && controlsContainer.alpha == (visible ? 1 : 0) {
-            if visible && isCurrentItemVideo && player?.timeControlStatus == .playing && !isScrubbing {
+            if visible {
                 scheduleAutoHide()
             }
             return
@@ -824,7 +853,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         let complete: (Bool) -> Void = { _ in
             if !visible {
                 self.controlsContainer.isHidden = true
-            } else if self.isCurrentItemVideo && self.player?.timeControlStatus == .playing && !self.isScrubbing {
+            } else {
                 self.scheduleAutoHide()
             }
         }
@@ -840,11 +869,11 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
 
     private func scheduleAutoHide() {
         cancelAutoHide()
-        guard isCurrentItemVideo,
-              controlsVisible,
-              !isScrubbing,
-              player?.timeControlStatus == .playing else { return }
-        // 播放期间控制菜单只短暂显示 2 秒后自动隐藏，单击屏幕再重新显示 2 秒
+        guard controlsVisible, !isScrubbing else { return }
+        if isCurrentItemVideo {
+            guard player?.timeControlStatus == .playing else { return }
+        }
+        // 播放期间（图片浏览同样适用）控制菜单只短暂显示 2 秒后自动隐藏，单击屏幕再重新显示 2 秒
         controlsHideTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: false) { [weak self] _ in
             self?.setControlsVisible(false, animated: true)
         }
@@ -1076,7 +1105,13 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         updateTransportButtons()
         updateSlideshowButton()
         updatePlayPauseIcon()
-        setControlsVisible(true, animated: false)
+        if hasShownInitialControls {
+            // 切换素材时保持菜单隐藏，用户单击画面后再显示 2 秒
+            setControlsVisible(false, animated: false)
+        } else {
+            hasShownInitialControls = true
+            setControlsVisible(true, animated: false)
+        }
 
         if item.kind == .image {
             imageView.isHidden = false
@@ -1314,6 +1349,9 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
                 scheduleSlideshow()
             }
             return
+        }
+        if controlsVisible {
+            setControlsVisible(false, animated: false)
         }
         let length = horizontal ? max(1, view.bounds.width) : max(1, view.bounds.height)
         let offset = length * direction
