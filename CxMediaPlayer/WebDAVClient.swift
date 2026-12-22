@@ -5,6 +5,7 @@ struct WebDAVEntry {
     let isDirectory: Bool
     let size: Int64
     let href: String
+    let modified: Date?
 }
 
 final class WebDAVClient {
@@ -135,6 +136,7 @@ final class WebDAVClient {
             <d:displayname/>
             <d:resourcetype/>
             <d:getcontentlength/>
+            <d:getlastmodified/>
           </d:prop>
         </d:propfind>
         """
@@ -217,6 +219,24 @@ private final class WebDAVParser: NSObject, XMLParserDelegate {
     private var href = ""
     private var isDirectory = false
     private var size: Int64 = 0
+    private var modified: Date?
+    private static let dateFormatters: [DateFormatter] = {
+        let formats = ["EEE, dd MMM yyyy HH:mm:ss zzz", "EEEE, dd-MMM-yy HH:mm:ss zzz", "EEE MMM d HH:mm:ss yyyy"]
+        return formats.map { format in
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = TimeZone(secondsFromGMT: 0)
+            formatter.dateFormat = format
+            return formatter
+        }
+    }()
+
+    private func parseDate(_ text: String) -> Date? {
+        for formatter in WebDAVParser.dateFormatters {
+            if let date = formatter.date(from: text) { return date }
+        }
+        return nil
+    }
 
     private func localName(_ name: String) -> String {
         if let index = name.lastIndex(of: ":") {
@@ -236,6 +256,7 @@ private final class WebDAVParser: NSObject, XMLParserDelegate {
             href = ""
             isDirectory = false
             size = 0
+            modified = nil
         } else if inResponse && name == "collection" {
             isDirectory = true
         }
@@ -259,6 +280,8 @@ private final class WebDAVParser: NSObject, XMLParserDelegate {
             href = currentText.trimmingCharacters(in: .whitespacesAndNewlines)
         case "getcontentlength":
             size = Int64(currentText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+        case "getlastmodified":
+            modified = parseDate(currentText.trimmingCharacters(in: .whitespacesAndNewlines))
         case "response":
             var finalName = displayName
             if finalName.isEmpty {
@@ -266,7 +289,7 @@ private final class WebDAVParser: NSObject, XMLParserDelegate {
                 finalName = decoded.split(separator: "/").last.map(String.init) ?? ""
             }
             if !finalName.isEmpty && !href.isEmpty {
-                entries.append(WebDAVEntry(name: finalName, isDirectory: isDirectory, size: size, href: href))
+                entries.append(WebDAVEntry(name: finalName, isDirectory: isDirectory, size: size, href: href, modified: modified))
             }
             inResponse = false
         default:
@@ -276,7 +299,7 @@ private final class WebDAVParser: NSObject, XMLParserDelegate {
 }
 
 /// 接受局域网设备（路由器/NAS）常见的自签名 HTTPS 证书。
-private final class SelfSignedSessionDelegate: NSObject, URLSessionDelegate, URLSessionTaskDelegate {
+final class SelfSignedSessionDelegate: NSObject, URLSessionDelegate, URLSessionTaskDelegate {
     private func handle(_ challenge: URLAuthenticationChallenge, _ completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
            let trust = challenge.protectionSpace.serverTrust {

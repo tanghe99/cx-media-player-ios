@@ -5,6 +5,8 @@ final class WebDAVConnectViewController: UIViewController, UITextFieldDelegate {
 
     var onConnect: ((WebDAVClient, String) -> Void)?
 
+    private let editingAccount: WebDAVAccount?
+
     private let scrollView = UIScrollView()
     private let contentStack = UIStackView()
     private let titleLabel = UILabel()
@@ -17,6 +19,15 @@ final class WebDAVConnectViewController: UIViewController, UITextFieldDelegate {
     private let cancelButton = UIButton(type: .system)
     private let confirmButton = UIButton(type: .system)
     private var bottomInset: CGFloat = 0
+
+    init(account: WebDAVAccount? = nil) {
+        self.editingAccount = account
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -40,6 +51,15 @@ final class WebDAVConnectViewController: UIViewController, UITextFieldDelegate {
     // MARK: - Data
 
     private func loadDefaults() {
+        if let account = editingAccount {
+            hostField.text = account.host
+            portField.text = account.port
+            schemeControl.selectedSegmentIndex = account.useHTTPS ? 1 : 0
+            userField.text = account.username
+            passField.text = account.password
+            nameField.text = account.name
+            return
+        }
         let defaults = UserDefaults.standard
         var host = defaults.string(forKey: "webdav_host") ?? ""
         var port = defaults.string(forKey: "webdav_port") ?? ""
@@ -215,14 +235,28 @@ final class WebDAVConnectViewController: UIViewController, UITextFieldDelegate {
         }
         var displayName = (nameField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if displayName.isEmpty { displayName = "WebDAV" }
+        let cleanHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanPort = WebDAVClient.sanitizePort(port)
+        let useHTTPS = schemeControl.selectedSegmentIndex == 1
+        let username = userField.text ?? ""
+        let password = passField.text ?? ""
         let defaults = UserDefaults.standard
-        defaults.set(host.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "webdav_host")
-        defaults.set(WebDAVClient.sanitizePort(port), forKey: "webdav_port")
-        defaults.set(schemeControl.selectedSegmentIndex == 1, forKey: "webdav_https")
-        defaults.set(userField.text ?? "", forKey: "webdav_user")
-        defaults.set(passField.text ?? "", forKey: "webdav_pass")
+        defaults.set(cleanHost, forKey: "webdav_host")
+        defaults.set(cleanPort, forKey: "webdav_port")
+        defaults.set(useHTTPS, forKey: "webdav_https")
+        defaults.set(username, forKey: "webdav_user")
+        defaults.set(password, forKey: "webdav_pass")
         defaults.set(displayName, forKey: "webdav_name")
         defaults.set(client.baseURL.absoluteString, forKey: "webdav_url")
+        // 保存账户，下次可直接从账户列表连接
+        let account = WebDAVAccount(id: editingAccount?.id ?? UUID().uuidString,
+                                    name: displayName,
+                                    host: cleanHost,
+                                    port: cleanPort,
+                                    useHTTPS: useHTTPS,
+                                    username: username,
+                                    password: password)
+        WebDAVAccountStore.shared.addOrUpdate(account)
         let callback = onConnect
         dismiss(animated: true) {
             callback?(client, displayName)

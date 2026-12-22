@@ -23,6 +23,19 @@ struct FileEntry {
     let localURL: URL?
     let remoteURL: URL?
     let headers: [String: String]
+    let modified: Date?
+
+    init(name: String, isDirectory: Bool, size: Int64, kind: MediaKind?,
+         localURL: URL?, remoteURL: URL?, headers: [String: String], modified: Date? = nil) {
+        self.name = name
+        self.isDirectory = isDirectory
+        self.size = size
+        self.kind = kind
+        self.localURL = localURL
+        self.remoteURL = remoteURL
+        self.headers = headers
+        self.modified = modified
+    }
 
     func mediaItem() -> MediaItem? {
         guard let kind = kind else { return nil }

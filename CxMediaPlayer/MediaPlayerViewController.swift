@@ -367,13 +367,35 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     }
 
     private func playVideo(_ item: MediaItem) {
-        guard let url = item.localURL ?? item.remoteURL else { return }
-        var options: [String: Any] = [:]
-        if !item.headers.isEmpty {
-            options["AVURLAssetHTTPHeaderFieldsKey"] = item.headers
+        let token = loadToken
+        if let local = item.localURL {
+            startPlayback(url: local, token: token)
+            return
         }
-        let assetOptions: [String: Any]? = options.isEmpty ? nil : options
-        let asset = AVURLAsset(url: url, options: assetOptions)
+        guard let remote = item.remoteURL else { return }
+        // 远程视频经本机回环代理播放，解决 Basic 鉴权与自签名 HTTPS 证书问题
+        LocalMediaProxy.shared.localURL(for: remote, headers: item.headers) { [weak self] proxyURL in
+            guard let self = self, self.loadToken == token else { return }
+            if let proxyURL = proxyURL {
+                self.startPlayback(url: proxyURL, token: token)
+            } else {
+                self.startPlayback(url: remote, token: token, headers: item.headers)
+            }
+        }
+    }
+
+    private func startPlayback(url: URL, token: Int, headers: [String: String] = [:]) {
+        guard token == loadToken else { return }
+        var options: [String: Any] = [:]
+        if !headers.isEmpty {
+            options["AVURLAssetHTTPHeaderFieldsKey"] = headers
+        }
+        let asset: AVURLAsset
+        if options.isEmpty {
+            asset = AVURLAsset(url: url)
+        } else {
+            asset = AVURLAsset(url: url, options: options)
+        }
         let newPlayer = AVPlayer(playerItem: AVPlayerItem(asset: asset))
         newPlayer.volume = lastVolume
         newPlayer.automaticallyWaitsToMinimizeStalling = true

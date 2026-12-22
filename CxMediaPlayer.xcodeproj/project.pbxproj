@@ -15,6 +15,9 @@
 		A10000000000000000000006 /* MediaPlayerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000006 /* MediaPlayerViewController.swift */; };
 		A10000000000000000000007 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000009 /* Assets.xcassets */; };
 		A10000000000000000000008 /* WebDAVConnectViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000010 /* WebDAVConnectViewController.swift */; };
+		A10000000000000000000009 /* LocalMediaProxy.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000011 /* LocalMediaProxy.swift */; };
+		A10000000000000000000010 /* FileViewOptionsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000012 /* FileViewOptionsViewController.swift */; };
+		A10000000000000000000011 /* WebDAVAccountsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000013 /* WebDAVAccountsViewController.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -28,6 +31,9 @@
 		B10000000000000000000008 /* CxMediaPlayer.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CxMediaPlayer.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B10000000000000000000009 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		B10000000000000000000010 /* WebDAVConnectViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebDAVConnectViewController.swift; sourceTree = "<group>"; };
+		B10000000000000000000011 /* LocalMediaProxy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalMediaProxy.swift; sourceTree = "<group>"; };
+		B10000000000000000000012 /* FileViewOptionsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileViewOptionsViewController.swift; sourceTree = "<group>"; };
+		B10000000000000000000013 /* WebDAVAccountsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebDAVAccountsViewController.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -59,6 +65,9 @@
 				B10000000000000000000005 /* SlideshowOptionsViewController.swift */,
 				B10000000000000000000006 /* MediaPlayerViewController.swift */,
 				B10000000000000000000010 /* WebDAVConnectViewController.swift */,
+				B10000000000000000000012 /* FileViewOptionsViewController.swift */,
+				B10000000000000000000013 /* WebDAVAccountsViewController.swift */,
+				B10000000000000000000011 /* LocalMediaProxy.swift */,
 				B10000000000000000000009 /* Assets.xcassets */,
 				B10000000000000000000007 /* Info.plist */,
 			);
@@ -149,6 +158,9 @@
 				A10000000000000000000005 /* SlideshowOptionsViewController.swift in Sources */,
 				A10000000000000000000006 /* MediaPlayerViewController.swift in Sources */,
 				A10000000000000000000008 /* WebDAVConnectViewController.swift in Sources */,
+				A10000000000000000000009 /* LocalMediaProxy.swift in Sources */,
+				A10000000000000000000010 /* FileViewOptionsViewController.swift in Sources */,
+				A10000000000000000000011 /* WebDAVAccountsViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -203,7 +215,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = CxMediaPlayer/Info.plist;
@@ -212,7 +224,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.4;
+				MARKETING_VERSION = 1.5;
 				PRODUCT_BUNDLE_IDENTIFIER = com.alphainventor.cxmediaplayer;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -227,7 +239,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = CxMediaPlayer/Info.plist;
@@ -236,7 +248,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.4;
+				MARKETING_VERSION = 1.5;
 				PRODUCT_BUNDLE_IDENTIFIER = com.alphainventor.cxmediaplayer;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

@@ -1,7 +1,7 @@
 import UIKit
 import UniformTypeIdentifiers
 
-final class FileBrowserViewController: UIViewController, UITableViewDataSource, UITableViewDelegate, UIDocumentPickerDelegate {
+final class FileBrowserViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate, UIDocumentPickerDelegate {
 
     static func documentsDirectory() -> URL {
         let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
@@ -10,18 +10,28 @@ final class FileBrowserViewController: UIViewController, UITableViewDataSource, 
         return url
     }
 
-    private let tableView = UITableView(frame: .zero, style: .plain)
+    private let collectionView: UICollectionView
     private let refreshControl = UIRefreshControl()
     private var entries: [FileEntry] = []
+    private var rawEntries: [FileEntry] = []
     private let localDirectory: URL?
     private let client: WebDAVClient?
     private let webdavPath: String
+    private let displayName: String
     private var isLoading = false
+    private var settings: FileViewSettings
+    private let thumbnailCache = NSCache<NSString, UIImage>()
+    private var reloadToken = 0
+    private var lastLayoutWidth: CGFloat = 0
+    private var lastLayoutMode: FileViewMode?
 
     init(localDirectory: URL) {
         self.localDirectory = localDirectory
         self.client = nil
         self.webdavPath = ""
+        self.displayName = localDirectory.lastPathComponent
+        self.settings = FileViewSettings.load()
+        self.collectionView = FileBrowserViewController.makeCollectionView()
         super.init(nibName: nil, bundle: nil)
         let name = localDirectory.lastPathComponent
         self.title = name.isEmpty ? "文件" : name
@@ -31,6 +41,9 @@ final class FileBrowserViewController: UIViewController, UITableViewDataSource, 
         self.localDirectory = nil
         self.client = client
         self.webdavPath = path
+        self.displayName = displayName
+        self.settings = FileViewSettings.load()
+        self.collectionView = FileBrowserViewController.makeCollectionView()
         super.init(nibName: nil, bundle: nil)
         if path.isEmpty {
             self.title = displayName.isEmpty ? "WebDAV" : displayName
@@ -44,28 +57,120 @@ final class FileBrowserViewController: UIViewController, UITableViewDataSource, 
         fatalError("init(coder:) has not been implemented")
     }
 
+    private static func makeCollectionView() -> UICollectionView {
+        let layout = UICollectionViewFlowLayout()
+        let view = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        view.backgroundColor = .systemBackground
+        view.alwaysBounceVertical = true
+        view.register(FileEntryCell.self, forCellWithReuseIdentifier: "FileEntryCell")
+        return view
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
-        tableView.frame = view.bounds
-        tableView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        tableView.dataSource = self
-        tableView.delegate = self
-        tableView.rowHeight = 64
-        tableView.tableFooterView = UIView()
+        collectionView.frame = view.bounds
+        collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        collectionView.dataSource = self
+        collectionView.delegate = self
         refreshControl.addTarget(self, action: #selector(reloadData), for: .valueChanged)
-        tableView.refreshControl = refreshControl
-        view.addSubview(tableView)
+        collectionView.refreshControl = refreshControl
+        view.addSubview(collectionView)
 
         if client == nil {
-            let webdavItem = UIBarButtonItem(title: "WebDAV", style: .plain, target: self, action: #selector(connectWebDAVTapped))
+            let webdavItem = UIBarButtonItem(image: UIImage(systemName: "globe"), style: .plain, target: self, action: #selector(connectWebDAVTapped))
+            webdavItem.accessibilityLabel = "WebDAV"
             let importItem = UIBarButtonItem(barButtonSystemItem: .add, target: self, action: #selector(importTapped))
-            navigationItem.rightBarButtonItems = [importItem, webdavItem]
+            let viewItem = UIBarButtonItem(image: viewOptionsImage(), style: .plain, target: self, action: #selector(viewOptionsTapped))
+            viewItem.accessibilityLabel = "排列"
+            navigationItem.rightBarButtonItems = [importItem, webdavItem, viewItem]
+        } else {
+            let viewItem = UIBarButtonItem(image: viewOptionsImage(), style: .plain, target: self, action: #selector(viewOptionsTapped))
+            viewItem.accessibilityLabel = "排列"
+            navigationItem.rightBarButtonItems = [viewItem]
         }
         reloadData()
     }
 
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let width = collectionView.bounds.width
+        if width != lastLayoutWidth || lastLayoutMode != settings.viewMode {
+            lastLayoutWidth = width
+            lastLayoutMode = settings.viewMode
+            updateLayout()
+        }
+    }
+
+    // MARK: - View options
+
+    private func viewOptionsImage() -> UIImage? {
+        let symbol: String
+        switch settings.viewMode {
+        case .grid:
+            symbol = "square.grid.2x2"
+        case .list:
+            symbol = "list.bullet"
+        case .compact:
+            symbol = "text.justify"
+        }
+        return UIImage(systemName: symbol)
+    }
+
+    @objc private func viewOptionsTapped() {
+        let vc = FileViewOptionsViewController(settings: settings)
+        vc.onDone = { [weak self] newSettings in
+            guard let self = self else { return }
+            self.settings = newSettings
+            if newSettings.applyToAllFolders {
+                newSettings.save()
+            }
+            self.applySettings()
+        }
+        let nav = UINavigationController(rootViewController: vc)
+        nav.modalPresentationStyle = .formSheet
+        present(nav, animated: true, completion: nil)
+    }
+
+    private func applySettings() {
+        entries = settings.process(rawEntries)
+        lastLayoutMode = nil
+        updateLayout()
+        collectionView.reloadData()
+    }
+
+    private func updateLayout() {
+        guard let layout = collectionView.collectionViewLayout as? UICollectionViewFlowLayout else { return }
+        let width = collectionView.bounds.width > 0 ? collectionView.bounds.width : view.bounds.width
+        switch settings.viewMode {
+        case .grid:
+            let columns: CGFloat = width > 600 ? 5 : 3
+            let spacing: CGFloat = 8
+            let inset: CGFloat = 8
+            let itemWidth = floor((width - inset * 2 - spacing * (columns - 1)) / columns)
+            let itemHeight = max(60, itemWidth) + (settings.hideFileName ? 4 : 24)
+            layout.itemSize = CGSize(width: max(60, itemWidth), height: itemHeight)
+            layout.minimumInteritemSpacing = spacing
+            layout.minimumLineSpacing = 14
+            layout.sectionInset = UIEdgeInsets(top: 10, left: inset, bottom: 16, right: inset)
+        case .list:
+            layout.itemSize = CGSize(width: max(1, width), height: 64)
+            layout.minimumInteritemSpacing = 0
+            layout.minimumLineSpacing = 0
+            layout.sectionInset = .zero
+        case .compact:
+            layout.itemSize = CGSize(width: max(1, width), height: 44)
+            layout.minimumInteritemSpacing = 0
+            layout.minimumLineSpacing = 0
+            layout.sectionInset = .zero
+        }
+        layout.invalidateLayout()
+    }
+
+    // MARK: - Data loading
+
     @objc private func reloadData() {
+        reloadToken += 1
         if let client = client {
             guard !isLoading else { return }
             isLoading = true
@@ -83,13 +188,15 @@ final class FileBrowserViewController: UIViewController, UITableViewDataSource, 
                         let remote = entry.isDirectory ? nil : client.url(forPath: path)
                         list.append(FileEntry(name: entry.name, isDirectory: entry.isDirectory,
                                               size: entry.size, kind: kind, localURL: nil,
-                                              remoteURL: remote, headers: headers))
+                                              remoteURL: remote, headers: headers,
+                                              modified: entry.modified))
                     }
-                    self.entries = list
-                    self.tableView.reloadData()
+                    self.rawEntries = list
+                    self.applySettings()
                 case .failure(let error):
+                    self.rawEntries = []
                     self.entries = []
-                    self.tableView.reloadData()
+                    self.collectionView.reloadData()
                     self.presentError(error.localizedDescription)
                 }
             }
@@ -99,15 +206,17 @@ final class FileBrowserViewController: UIViewController, UITableViewDataSource, 
         guard let directory = localDirectory else { return }
         DispatchQueue.global(qos: .userInitiated).async {
             let fileManager = FileManager.default
+            let keys: [URLResourceKey] = [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey]
             let urls = (try? fileManager.contentsOfDirectory(
                 at: directory,
-                includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey],
-                options: [.skipsHiddenFiles])) ?? []
+                includingPropertiesForKeys: keys,
+                options: [])) ?? []
             var list: [FileEntry] = []
             for url in urls {
-                let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey])
+                let values = try? url.resourceValues(forKeys: Set(keys))
                 let isDirectory = values?.isDirectory ?? false
                 let size = Int64(values?.fileSize ?? 0)
+                let modified = values?.contentModificationDate
                 let name = url.lastPathComponent
                 list.append(FileEntry(
                     name: name,
@@ -116,72 +225,47 @@ final class FileBrowserViewController: UIViewController, UITableViewDataSource, 
                     kind: isDirectory ? nil : MediaTypes.kind(forName: name),
                     localURL: isDirectory ? nil : url,
                     remoteURL: nil,
-                    headers: [:]
+                    headers: [:],
+                    modified: modified
                 ))
             }
-            list.sort { a, b in
-                if a.isDirectory != b.isDirectory { return a.isDirectory }
-                return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
-            }
             DispatchQueue.main.async {
-                self.entries = list
                 self.refreshControl.endRefreshing()
-                self.tableView.reloadData()
+                self.rawEntries = list
+                self.applySettings()
             }
         }
     }
 
-    // MARK: - Table view
+    // MARK: - Collection view
 
-    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
         return entries.count
     }
 
-    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "FileEntryCell", for: indexPath) as! FileEntryCell
         let entry = entries[indexPath.row]
-        let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
-        cell.textLabel?.text = entry.name
-
-        var parts: [String] = []
-        if entry.isDirectory {
-            parts.append("文件夹")
-        } else if let kind = entry.kind {
-            parts.append(kind == .image ? "图片" : "视频")
-        } else {
-            parts.append("文件")
+        var image: UIImage?
+        if settings.showThumbnails, entry.kind == .image {
+            let key = thumbnailKey(for: entry)
+            image = thumbnailCache.object(forKey: key as NSString)
+            if image == nil {
+                loadThumbnail(for: entry, key: key)
+            }
         }
-        if entry.size > 0 {
-            parts.append(ByteCountFormatter.string(fromByteCount: entry.size, countStyle: .file))
-        }
-        cell.detailTextLabel?.text = parts.joined(separator: " · ")
-        cell.detailTextLabel?.textColor = .secondaryLabel
-
-        let symbol: String
-        if entry.isDirectory {
-            symbol = "folder"
-            cell.imageView?.tintColor = .systemYellow
-        } else if entry.kind == .image {
-            symbol = "photo"
-            cell.imageView?.tintColor = .systemBlue
-        } else if entry.kind == .video {
-            symbol = "film"
-            cell.imageView?.tintColor = .systemPurple
-        } else {
-            symbol = "doc"
-            cell.imageView?.tintColor = .secondaryLabel
-        }
-        cell.imageView?.image = UIImage(systemName: symbol)
-        cell.accessoryType = entry.isDirectory ? .disclosureIndicator : .none
+        cell.configure(entry: entry, image: image, settings: settings)
         return cell
     }
 
-    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        tableView.deselectRow(at: indexPath, animated: true)
+    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         let entry = entries[indexPath.row]
         if entry.isDirectory {
             if let client = client {
                 let path = webdavPath.isEmpty ? entry.name : webdavPath + "/" + entry.name
-                navigationController?.pushViewController(FileBrowserViewController(client: client, path: path), animated: true)
+                navigationController?.pushViewController(
+                    FileBrowserViewController(client: client, path: path, displayName: displayName),
+                    animated: true)
             } else if let directory = localDirectory {
                 let next = directory.appendingPathComponent(entry.name, isDirectory: true)
                 navigationController?.pushViewController(FileBrowserViewController(localDirectory: next), animated: true)
@@ -198,6 +282,37 @@ final class FileBrowserViewController: UIViewController, UITableViewDataSource, 
         guard let start = media.firstIndex(where: { $0.name == entry.name }) else { return }
         let player = MediaPlayerViewController(items: media, startIndex: start)
         navigationController?.pushViewController(player, animated: true)
+    }
+
+    // MARK: - Thumbnails
+
+    private func thumbnailKey(for entry: FileEntry) -> String {
+        let base: String
+        if let local = entry.localURL {
+            base = "file:" + local.path
+        } else if let remote = entry.remoteURL {
+            base = "remote:" + remote.absoluteString
+        } else {
+            base = "none:" + entry.name
+        }
+        return base + "|" + (settings.largeThumbnails ? "L" : "S")
+    }
+
+    private func loadThumbnail(for entry: FileEntry, key: String) {
+        guard let item = entry.mediaItem() else { return }
+        let dimension: CGFloat = settings.largeThumbnails ? 360 : 160
+        let token = reloadToken
+        DispatchQueue.global(qos: .utility).async {
+            guard let image = ImageLoader.load(item: item, maxDimension: dimension) else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                self.thumbnailCache.setObject(image, forKey: key as NSString)
+                guard token == self.reloadToken else { return }
+                if let index = self.entries.firstIndex(where: { self.thumbnailKey(for: $0) == key }) {
+                    self.collectionView.reloadItems(at: [IndexPath(item: index, section: 0)])
+                }
+            }
+        }
     }
 
     // MARK: - Import and WebDAV
@@ -241,17 +356,140 @@ final class FileBrowserViewController: UIViewController, UITableViewDataSource, 
     }
 
     @objc private func connectWebDAVTapped() {
-        let vc = WebDAVConnectViewController()
-        vc.onConnect = { [weak self] client, displayName in
+        let accounts = WebDAVAccountsViewController()
+        accounts.onOpen = { [weak self] client, displayName in
             let browser = FileBrowserViewController(client: client, path: "", displayName: displayName)
             self?.navigationController?.pushViewController(browser, animated: true)
         }
-        present(vc, animated: true, completion: nil)
+        navigationController?.pushViewController(accounts, animated: true)
     }
 
     private func presentError(_ message: String) {
         let alert = UIAlertController(title: "出错了", message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "好", style: .default))
         present(alert, animated: true)
+    }
+}
+
+/// 支持网格 / 列表 / 紧凑三种显示模式的文件单元格。
+private final class FileEntryCell: UICollectionViewCell {
+    private let thumbView = UIImageView()
+    private let nameLabel = UILabel()
+    private let detailLabel = UILabel()
+    private var mode: FileViewMode = .grid
+    private var hideFileName = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        contentView.addSubview(thumbView)
+        contentView.addSubview(nameLabel)
+        contentView.addSubview(detailLabel)
+
+        thumbView.clipsToBounds = true
+        thumbView.isUserInteractionEnabled = false
+
+        nameLabel.textColor = .label
+        nameLabel.lineBreakMode = .byTruncatingMiddle
+        detailLabel.textColor = .secondaryLabel
+        detailLabel.font = .systemFont(ofSize: 13)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(entry: FileEntry, image: UIImage?, settings: FileViewSettings) {
+        mode = settings.viewMode
+        hideFileName = settings.hideFileName
+
+        nameLabel.text = entry.name
+        nameLabel.isHidden = hideFileName
+        detailLabel.isHidden = hideFileName || mode != .list
+
+        if mode == .grid {
+            nameLabel.font = .systemFont(ofSize: 12)
+            nameLabel.textAlignment = .center
+            nameLabel.lineBreakMode = .byTruncatingTail
+        } else {
+            nameLabel.font = .systemFont(ofSize: mode == .compact ? 16 : 17)
+            nameLabel.textAlignment = .left
+            nameLabel.lineBreakMode = .byTruncatingMiddle
+        }
+
+        var detailParts: [String] = []
+        if entry.isDirectory {
+            detailParts.append("文件夹")
+        } else if let kind = entry.kind {
+            detailParts.append(kind == .image ? "图片" : "视频")
+        } else {
+            detailParts.append("文件")
+        }
+        if entry.size > 0 {
+            detailParts.append(ByteCountFormatter.string(fromByteCount: entry.size, countStyle: .file))
+        }
+        detailLabel.text = detailParts.joined(separator: " · ")
+
+        if let image = image {
+            thumbView.image = image
+            thumbView.contentMode = .scaleAspectFill
+            thumbView.tintColor = nil
+            thumbView.backgroundColor = .secondarySystemBackground
+        } else {
+            let symbol: String
+            let tint: UIColor
+            if entry.isDirectory {
+                symbol = "folder"
+                tint = .systemYellow
+            } else if entry.kind == .image {
+                symbol = "photo"
+                tint = .systemBlue
+            } else if entry.kind == .video {
+                symbol = "film"
+                tint = .systemPurple
+            } else {
+                symbol = "doc"
+                tint = .secondaryLabel
+            }
+            thumbView.image = UIImage(systemName: symbol)
+            thumbView.contentMode = .scaleAspectFit
+            thumbView.tintColor = tint
+            thumbView.backgroundColor = .clear
+        }
+        thumbView.backgroundColor = image == nil ? .clear : .secondarySystemBackground
+        thumbView.layer.cornerRadius = mode == .grid ? 8 : (mode == .compact ? 4 : 6)
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let width = contentView.bounds.width
+        let height = contentView.bounds.height
+        switch mode {
+        case .grid:
+            if hideFileName {
+                let side = max(0, min(width - 8, height - 8))
+                thumbView.frame = CGRect(x: (width - side) / 2, y: (height - side) / 2, width: side, height: side)
+                nameLabel.frame = .zero
+                detailLabel.frame = .zero
+            } else {
+                let side = max(0, min(width - 16, height - 26))
+                thumbView.frame = CGRect(x: (width - side) / 2, y: 4, width: side, height: side)
+                nameLabel.frame = CGRect(x: 2, y: thumbView.frame.maxY + 4, width: max(0, width - 4), height: 18)
+                detailLabel.frame = .zero
+            }
+        case .list:
+            let side: CGFloat = 44
+            thumbView.frame = CGRect(x: 16, y: (height - side) / 2, width: side, height: side)
+            let textX: CGFloat = 16 + side + 12
+            let textWidth = max(0, width - textX - 12)
+            nameLabel.frame = CGRect(x: textX, y: height / 2 - 21, width: textWidth, height: 21)
+            detailLabel.frame = CGRect(x: textX, y: height / 2 + 1, width: textWidth, height: 18)
+        case .compact:
+            let side: CGFloat = 26
+            thumbView.frame = CGRect(x: 16, y: (height - side) / 2, width: side, height: side)
+            let textX: CGFloat = 16 + side + 12
+            nameLabel.frame = CGRect(x: textX, y: 0, width: max(0, width - textX - 12), height: height)
+            detailLabel.frame = .zero
+        }
     }
 }
