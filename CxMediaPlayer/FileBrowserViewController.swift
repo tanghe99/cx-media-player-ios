@@ -373,15 +373,63 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDataSou
 
 /// 系统风格图标
 enum SystemIcons {
-    /// 与系统「文件」App 风格一致的文件夹图标（SF Symbol 分层着色）
+    private static var folderCache: [Int: UIImage] = [:]
+
+    /// 与系统「文件」App 风格一致的文件夹图标：半透明蓝色渐变 + 纤细半透明白色描边/内高光
     static func folder(pointSize: CGFloat) -> UIImage? {
-        let sizeConfig = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .regular)
-        if #available(iOS 15.0, *) {
-            let colorConfig = UIImage.SymbolConfiguration(hierarchicalColor: .systemBlue)
-            return UIImage(systemName: "folder.fill", withConfiguration: sizeConfig.applying(colorConfig))
+        let key = Int(pointSize.rounded())
+        if let cached = folderCache[key] { return cached }
+        let height = max(12, pointSize)
+        let size = CGSize(width: (height * 1.26).rounded(), height: height.rounded())
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = false
+        format.scale = UIScreen.main.scale
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            let cg = ctx.cgContext
+            // 以 100 x 84 为设计坐标等比缩放
+            cg.scaleBy(x: size.width / 100, y: size.height / 84)
+            let path = UIBezierPath()
+            path.move(to: CGPoint(x: 12, y: 0))
+            path.addLine(to: CGPoint(x: 34, y: 0))
+            path.addQuadCurve(to: CGPoint(x: 47, y: 11), controlPoint: CGPoint(x: 42, y: 0))
+            path.addLine(to: CGPoint(x: 87, y: 11))
+            path.addQuadCurve(to: CGPoint(x: 100, y: 24), controlPoint: CGPoint(x: 100, y: 11))
+            path.addLine(to: CGPoint(x: 100, y: 72))
+            path.addQuadCurve(to: CGPoint(x: 87, y: 84), controlPoint: CGPoint(x: 100, y: 84))
+            path.addLine(to: CGPoint(x: 13, y: 84))
+            path.addQuadCurve(to: CGPoint(x: 0, y: 72), controlPoint: CGPoint(x: 0, y: 84))
+            path.addLine(to: CGPoint(x: 0, y: 12))
+            path.addQuadCurve(to: CGPoint(x: 12, y: 0), controlPoint: CGPoint(x: 0, y: 0))
+            path.close()
+
+            // 文件夹填充：半透明蓝色竖向渐变
+            cg.saveGState()
+            path.addClip()
+            let colors = [
+                UIColor(red: 0.55, green: 0.81, blue: 1.00, alpha: 0.92).cgColor,
+                UIColor(red: 0.31, green: 0.67, blue: 0.99, alpha: 0.88).cgColor,
+                UIColor(red: 0.18, green: 0.52, blue: 0.95, alpha: 0.84).cgColor
+            ]
+            if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                         colors: colors as CFArray, locations: [0, 0.55, 1]) {
+                cg.drawLinearGradient(gradient,
+                                      start: CGPoint(x: 50, y: 0),
+                                      end: CGPoint(x: 50, y: 84),
+                                      options: [])
+            }
+            // 内侧高光：纤细半透明白线（仅保留描边内侧一半）
+            UIColor(white: 1, alpha: 0.16).setStroke()
+            path.lineWidth = 5
+            path.stroke()
+            cg.restoreGState()
+
+            // 外轮廓：纤细半透明白色描边
+            UIColor(white: 1, alpha: 0.42).setStroke()
+            path.lineWidth = 1.6
+            path.stroke()
         }
-        return UIImage(systemName: "folder.fill", withConfiguration: sizeConfig)?
-            .withTintColor(.systemBlue, renderingMode: .alwaysOriginal)
+        folderCache[key] = image
+        return image
     }
 
     static func symbol(_ name: String, pointSize: CGFloat, color: UIColor) -> UIImage? {
@@ -465,7 +513,7 @@ private final class FileEntryCell: UICollectionViewCell {
                 pointSize = 20
             }
             if entry.isDirectory {
-                // 使用系统分层着色的 folder.fill，外观与 iOS 系统「文件」App 的文件夹图标一致
+                // 自绘文件夹图标：半透明蓝色渐变 + 纤细半透明白色描边，贴近系统「文件」App 风格
                 thumbView.image = SystemIcons.folder(pointSize: pointSize)
                 thumbView.tintColor = nil
             } else if entry.kind == .image {
