@@ -844,7 +844,8 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
               controlsVisible,
               !isScrubbing,
               player?.timeControlStatus == .playing else { return }
-        controlsHideTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: false) { [weak self] _ in
+        // 播放期间控制菜单只短暂显示 2 秒后自动隐藏，单击屏幕再重新显示 2 秒
+        controlsHideTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: false) { [weak self] _ in
             self?.setControlsVisible(false, animated: true)
         }
     }
