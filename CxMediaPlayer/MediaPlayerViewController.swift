@@ -89,7 +89,6 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     // MARK: Controls auto-hide
     private var controlsVisible = true
     private var controlsHideTimer: Timer?
-    private var hasShownInitialControls = false
     private var isPinching = false
     private var controlsAnimationGeneration = 0
 
@@ -155,15 +154,6 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         super.viewWillAppear(animated)
         navigationController?.setNavigationBarHidden(true, animated: animated)
         navigationController?.interactivePopGestureRecognizer?.isEnabled = false
-    }
-
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        if !hasShownInitialControls {
-            // 首次进入播放页：等页面真正显示后，菜单再停留 2 秒后自动隐藏
-            hasShownInitialControls = true
-            setControlsVisible(true, animated: true)
-        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -1138,10 +1128,8 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         updateTransportButtons()
         updateSlideshowButton()
         updatePlayPauseIcon()
-        if hasShownInitialControls {
-            // 切换素材时保持菜单隐藏，用户单击画面后再显示 2 秒
-            setControlsVisible(false, animated: false)
-        }
+        // 首次进入或切换素材时都保持菜单隐藏，用户单击画面后才显示 2 秒
+        setControlsVisible(false, animated: false)
 
         if item.kind == .image {
             imageView.isHidden = false
