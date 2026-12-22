@@ -49,7 +49,8 @@ final class WebDAVConnectViewController: UIViewController, UITextFieldDelegate {
             let sanitized = WebDAVClient.sanitizeAddress(old)
             if let comps = URLComponents(string: sanitized) {
                 var combined = comps.host ?? ""
-                if let path = comps.path, !path.isEmpty, path != "/" {
+                let path = comps.path
+                if !path.isEmpty && path != "/" {
                     combined += path
                 }
                 host = combined
@@ -242,13 +243,13 @@ final class WebDAVConnectViewController: UIViewController, UITextFieldDelegate {
         }
         if notification.name == UIResponder.keyboardWillHideNotification {
             scrollView.contentInset.bottom = 0
-            scrollView.scrollIndicatorInsets.bottom = 0
+            scrollView.verticalScrollIndicatorInsets.bottom = 0
             return
         }
         let converted = view.convert(frame, from: nil)
         let overlap = max(0, view.bounds.maxY - converted.minY)
         scrollView.contentInset.bottom = overlap
-        scrollView.scrollIndicatorInsets.bottom = overlap
+        scrollView.verticalScrollIndicatorInsets.bottom = overlap
     }
 
     // MARK: - UITextFieldDelegate
