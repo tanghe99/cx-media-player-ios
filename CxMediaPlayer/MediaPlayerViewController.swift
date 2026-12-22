@@ -538,17 +538,26 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         return true
     }
 
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        // 双指缩放与单指拖动允许同时识别，避免单指先触发拖动后双指缩放失效
+        if gestureRecognizer is UIPinchGestureRecognizer || otherGestureRecognizer is UIPinchGestureRecognizer {
+            return true
+        }
+        return false
+    }
+
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if isScreenLocked { return false }
         if gestureRecognizer is UIPanGestureRecognizer {
-            if items.indices.contains(currentIndex), items[currentIndex].kind == .image, zoomScale > 1.01 {
-                return true
-            }
+            if isZoomedContent { return true }
             return zoomScale <= 1.01
         }
         if gestureRecognizer is UIPinchGestureRecognizer {
             guard items.indices.contains(currentIndex) else { return false }
-            return items[currentIndex].kind == .image
+            let kind = items[currentIndex].kind
+            if kind == .image { return true }
+            return kind == .video && player != nil
         }
         return true
     }
@@ -574,10 +583,18 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             panStartBrightness = currentBrightness()
             panStartVolume = player?.volume ?? lastVolume
             panStartTranslation = zoomTranslation
-            if isZoomedImage {
+            if isZoomedContent {
                 panMode = .zoomPan
             }
         case .changed:
+            // 双指正在缩放时，取消单指拖动逻辑，避免误触亮度/音量/翻页
+            if gesture.numberOfTouches >= 2 {
+                if panMode == .page {
+                    stageView.transform = .identity
+                }
+                panMode = .none
+                return
+            }
             if panMode == .undecided {
                 let horizontalDominant = abs(translation.x) > 8 && abs(translation.x) > abs(translation.y)
                 let verticalDominant = abs(translation.y) > 8 && abs(translation.y) >= abs(translation.x)
@@ -671,10 +688,17 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     }
 
     @objc private func handlePinch(_ gesture: UIPinchGestureRecognizer) {
-        guard items.indices.contains(currentIndex), items[currentIndex].kind == .image else { return }
+        guard items.indices.contains(currentIndex) else { return }
+        let kind = items[currentIndex].kind
+        guard kind == .image || (kind == .video && player != nil) else { return }
         let center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
         switch gesture.state {
         case .began:
+            panMode = .none
+            stageView.transform = .identity
+            if controlsVisible {
+                setControlsVisible(false, animated: true)
+            }
             pinchStartScale = zoomScale
             pinchStartTranslation = zoomTranslation
         case .changed:
@@ -708,30 +732,46 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         }
     }
 
-    private var isZoomedImage: Bool {
-        guard items.indices.contains(currentIndex), items[currentIndex].kind == .image else { return false }
+    /// 当前内容（图片或视频画面）是否处于放大状态
+    private var isZoomedContent: Bool {
+        guard items.indices.contains(currentIndex) else { return false }
         return zoomScale > 1.01
     }
 
     private func applyZoomTransform() {
-        imageView.transform = CGAffineTransform(translationX: zoomTranslation.x, y: zoomTranslation.y)
+        let transform = CGAffineTransform(translationX: zoomTranslation.x, y: zoomTranslation.y)
             .scaledBy(x: zoomScale, y: zoomScale)
+        if isCurrentItemVideo {
+            playerContainer.transform = transform
+        } else {
+            imageView.transform = transform
+        }
     }
 
     private func resetZoom() {
         zoomScale = 1
         zoomTranslation = .zero
         imageView.transform = .identity
+        playerContainer.transform = .identity
     }
 
-    /// 限制放大后的平移范围，避免图片被拖出屏幕
+    /// 限制放大后的平移范围，避免图片/视频画面被拖出屏幕
     private func clampedZoomTranslation(_ translation: CGPoint, scale: CGFloat) -> CGPoint {
-        guard let image = imageView.image, image.size.width > 0, image.size.height > 0 else { return .zero }
-        let bounds = imageView.bounds.size
+        let bounds = view.bounds.size
         guard bounds.width > 0, bounds.height > 0 else { return translation }
-        let fitScale = min(bounds.width / image.size.width, bounds.height / image.size.height)
-        let contentW = image.size.width * fitScale
-        let contentH = image.size.height * fitScale
+        var contentW: CGFloat
+        var contentH: CGFloat
+        if isCurrentItemVideo {
+            // 视频按播放器容器尺寸（aspect fit 后的画面不超过容器）
+            contentW = bounds.width
+            contentH = bounds.height
+        } else if let image = imageView.image, image.size.width > 0, image.size.height > 0 {
+            let fitScale = min(bounds.width / image.size.width, bounds.height / image.size.height)
+            contentW = image.size.width * fitScale
+            contentH = image.size.height * fitScale
+        } else {
+            return .zero
+        }
         let maxX = max(0, (contentW * scale - bounds.width) / 2)
         let maxY = max(0, (contentH * scale - bounds.height) / 2)
         return CGPoint(x: max(-maxX, min(maxX, translation.x)),
