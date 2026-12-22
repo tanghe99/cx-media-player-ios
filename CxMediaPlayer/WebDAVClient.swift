@@ -44,20 +44,42 @@ final class WebDAVClient {
         return value
     }
 
-    init?(baseURLString: String, username: String, password: String) {
+    /// 清洗端口输入：全角数字转半角并去掉空白。
+    static func sanitizePort(_ input: String) -> String {
+        let value = input.precomposedStringWithCompatibilityMapping
+        let junk = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{200B}\u{FEFF}\u{00A0}"))
+        return value.components(separatedBy: junk).joined()
+    }
+
+    /// 校验端口字符串，空或 1–65535 返回 true
+    static func isValidPort(_ input: String) -> Bool {
+        let value = sanitizePort(input)
+        if value.isEmpty { return true }
+        guard let num = Int(value) else { return false }
+        return num >= 1 && num <= 65535
+    }
+
+    init?(baseURLString: String, port: String = "", username: String, password: String) {
         let value = WebDAVClient.sanitizeAddress(baseURLString)
-        var parsed: URL?
-        if let url = URL(string: value) {
-            parsed = url
+        var comps: URLComponents?
+        if let c = URLComponents(string: value) {
+            comps = c
         } else if let encoded = value.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-                  let url = URL(string: encoded) {
-            parsed = url
+                  let c = URLComponents(string: encoded) {
+            comps = c
         }
-        guard let url = parsed,
-              let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https",
-              let host = url.host,
-              !host.isEmpty else {
+        guard var components = comps,
+              let scheme = components.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else {
+            return nil
+        }
+        // 独立的端口栏优先于地址中自带的端口
+        let portValue = WebDAVClient.sanitizePort(port)
+        if !portValue.isEmpty {
+            guard let num = Int(portValue), num >= 1, num <= 65535 else { return nil }
+            components.port = num
+        }
+        guard let host = components.host, !host.isEmpty, let url = components.url else {
             return nil
         }
         self.baseURL = url
@@ -103,8 +125,13 @@ final class WebDAVClient {
         URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
             guard let self = self else { return }
             if let error = error {
-                let err = NSError(domain: "WebDAV", code: (error as NSError).code,
-                                  userInfo: [NSLocalizedDescriptionKey: "无法连接 \(requestURL.absoluteString)：\(error.localizedDescription)"])
+                let code = (error as NSError).code
+                var message = "无法连接 \(requestURL.absoluteString)：\(error.localizedDescription)"
+                if code == NSURLErrorNetworkConnectionLost || code == NSURLErrorNotConnectedToInternet || code == NSURLErrorCannotConnectToHost {
+                    message += "\n如果是局域网地址，请到 设置 → 隐私与安全性 → 本地网络 中确认已允许「Cx Media」。"
+                }
+                let err = NSError(domain: "WebDAV", code: code,
+                                  userInfo: [NSLocalizedDescriptionKey: message])
                 DispatchQueue.main.async { completion(.failure(err)) }
                 return
             }

@@ -238,13 +238,31 @@ final class FileBrowserViewController: UIViewController, UITableViewDataSource, 
 
     @objc private func connectWebDAVTapped() {
         let defaults = UserDefaults.standard
+        // 兼容旧版本把端口写在地址里的配置：自动拆出端口到独立栏
+        var savedAddress = defaults.string(forKey: "webdav_url") ?? ""
+        var savedPort = defaults.string(forKey: "webdav_port") ?? ""
+        if savedPort.isEmpty, !savedAddress.isEmpty,
+           let comps = URLComponents(string: WebDAVClient.sanitizeAddress(savedAddress)),
+           let port = comps.port {
+            savedPort = String(port)
+            var hostOnly = "\(comps.scheme ?? "http")://\(comps.host ?? "")"
+            if let path = comps.path, !path.isEmpty, path != "/" {
+                hostOnly += path
+            }
+            savedAddress = hostOnly
+        }
         let alert = UIAlertController(title: "连接 WebDAV", message: nil, preferredStyle: .alert)
         alert.addTextField { field in
-            field.placeholder = "http://192.168.1.10:8089"
-            field.text = defaults.string(forKey: "webdav_url")
+            field.placeholder = "地址，如 192.168.8.1 或 http://nas.example.com"
+            field.text = savedAddress
             field.keyboardType = .URL
             field.autocapitalizationType = .none
             field.autocorrectionType = .no
+        }
+        alert.addTextField { field in
+            field.placeholder = "端口，如 6008（可留空）"
+            field.text = savedPort
+            field.keyboardType = .numberPad
         }
         alert.addTextField { field in
             field.placeholder = "用户名"
@@ -261,15 +279,21 @@ final class FileBrowserViewController: UIViewController, UITableViewDataSource, 
         alert.addAction(UIAlertAction(title: "连接", style: .default) { [weak self, weak alert] _ in
             guard let self = self, let fields = alert?.textFields else { return }
             let address = (fields.count > 0 ? fields[0].text : nil) ?? ""
-            let user = (fields.count > 1 ? fields[1].text : nil) ?? ""
-            let pass = (fields.count > 2 ? fields[2].text : nil) ?? ""
-            guard let client = WebDAVClient(baseURLString: address, username: user, password: pass) else {
-                let shown = address.trimmingCharacters(in: .whitespacesAndNewlines)
-                let detail = shown.isEmpty ? "地址为空。" : "收到的是：\(shown)"
-                self.presentError("请输入正确的 WebDAV 地址，例如 http://192.168.1.10:8089\n\(detail)")
+            let port = (fields.count > 1 ? fields[1].text : nil) ?? ""
+            let user = (fields.count > 2 ? fields[2].text : nil) ?? ""
+            let pass = (fields.count > 3 ? fields[3].text : nil) ?? ""
+            guard WebDAVClient.isValidPort(port) else {
+                self.presentError("端口应为 1–65535 的数字，例如 8089（不需要端口可留空）。")
                 return
             }
-            defaults.set(client.baseURL.absoluteString, forKey: "webdav_url")
+            guard let client = WebDAVClient(baseURLString: address, port: port, username: user, password: pass) else {
+                let shown = address.trimmingCharacters(in: .whitespacesAndNewlines)
+                let detail = shown.isEmpty ? "地址为空。" : "收到的是：\(shown)"
+                self.presentError("请输入正确的 WebDAV 地址，例如 192.168.8.1\n\(detail)")
+                return
+            }
+            defaults.set(address.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "webdav_url")
+            defaults.set(WebDAVClient.sanitizePort(port), forKey: "webdav_port")
             defaults.set(user, forKey: "webdav_user")
             defaults.set(pass, forKey: "webdav_pass")
             let vc = FileBrowserViewController(client: client, path: "")
