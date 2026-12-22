@@ -88,6 +88,22 @@ enum ImageLoader {
         return downsample(imageData: imageData, maxDimension: max(64, maxDimension))
     }
 
+    /// 直接按文件 URL 生成缩略图（不把整张原图读入内存，列表预览更快、更省内存）
+    static func loadThumbnail(localURL: URL, maxDimension: CGFloat) -> UIImage? {
+        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithURL(localURL as CFURL, sourceOptions) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: Int(max(64, maxDimension))
+        ]
+        if let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+            return UIImage(cgImage: cgImage)
+        }
+        return nil
+    }
+
     private static func downsample(imageData: Data, maxDimension: CGFloat) -> UIImage? {
         let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
         guard let source = CGImageSourceCreateWithData(imageData as CFData, sourceOptions) else {

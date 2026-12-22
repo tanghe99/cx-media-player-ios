@@ -1,5 +1,6 @@
 import UIKit
 import UniformTypeIdentifiers
+import AVFoundation
 
 final class FileBrowserViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate, UIDocumentPickerDelegate {
 
@@ -21,6 +22,7 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDataSou
     private var isLoading = false
     private var settings: FileViewSettings
     private let thumbnailCache = NSCache<NSString, UIImage>()
+    private var thumbnailInFlight = Set<String>()
     private var reloadToken = 0
     private var lastLayoutWidth: CGFloat = 0
     private var lastLayoutMode: FileViewMode?
@@ -177,6 +179,7 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDataSou
 
     @objc private func reloadData() {
         reloadToken += 1
+        thumbnailInFlight.removeAll()
         if let client = client {
             guard !isLoading else { return }
             isLoading = true
@@ -253,7 +256,7 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDataSou
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "FileEntryCell", for: indexPath) as! FileEntryCell
         let entry = entries[indexPath.row]
         var image: UIImage?
-        if settings.showThumbnails, entry.kind == .image {
+        if settings.showThumbnails, entry.kind == .image || entry.kind == .video {
             let key = thumbnailKey(for: entry)
             image = thumbnailCache.object(forKey: key as NSString)
             if image == nil {
@@ -305,19 +308,37 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDataSou
     }
 
     private func loadThumbnail(for entry: FileEntry, key: String) {
-        guard let item = entry.mediaItem() else { return }
+        guard let kind = entry.kind else { return }
+        guard !thumbnailInFlight.contains(key) else { return }
+        thumbnailInFlight.insert(key)
         let dimension: CGFloat = settings.largeThumbnails ? 360 : 160
         let token = reloadToken
-        DispatchQueue.global(qos: .utility).async {
-            guard let image = ImageLoader.load(item: item, maxDimension: dimension) else { return }
-            DispatchQueue.main.async { [weak self] in
+        let finish: (UIImage?) -> Void = { [weak self] image in
+            DispatchQueue.main.async {
                 guard let self = self else { return }
+                self.thumbnailInFlight.remove(key)
+                guard let image = image else { return }
                 self.thumbnailCache.setObject(image, forKey: key as NSString)
                 guard token == self.reloadToken else { return }
                 if let index = self.entries.firstIndex(where: { self.thumbnailKey(for: $0) == key }) {
                     self.collectionView.reloadItems(at: [IndexPath(item: index, section: 0)])
                 }
             }
+        }
+        if kind == .video {
+            // 视频：本地直接抽帧，远程通过边下边播的 ResourceLoader 抽取首帧
+            VideoThumbnails.load(entry: entry, maxDimension: dimension, completion: finish)
+            return
+        }
+        guard let item = entry.mediaItem() else { finish(nil); return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let image: UIImage?
+            if let local = item.localURL {
+                image = ImageLoader.loadThumbnail(localURL: local, maxDimension: dimension)
+            } else {
+                image = ImageLoader.load(item: item, maxDimension: dimension)
+            }
+            finish(image)
         }
     }
 
@@ -374,6 +395,49 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDataSou
         let alert = UIAlertController(title: "出错了", message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "好", style: .default))
         present(alert, animated: true)
+    }
+}
+
+/// 视频缩略图生成器：限制并发，避免列表滚动时大量抽帧卡顿
+private enum VideoThumbnails {
+    private static let queue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "com.alphainventor.cxmediaplayer.videothumbs"
+        queue.maxConcurrentOperationCount = 3
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
+
+    static func load(entry: FileEntry, maxDimension: CGFloat, completion: @escaping (UIImage?) -> Void) {
+        queue.addOperation {
+            var image: UIImage?
+            if let local = entry.localURL {
+                image = generate(asset: AVURLAsset(url: local), maxDimension: maxDimension)
+            } else if let remote = entry.remoteURL,
+                      let (asset, loader) = WebDAVResourceLoader.makeAsset(remoteURL: remote, headers: entry.headers) {
+                image = generate(asset: asset, maxDimension: maxDimension)
+                loader.cancelAll()
+            }
+            DispatchQueue.main.async {
+                completion(image)
+            }
+        }
+    }
+
+    private static func generate(asset: AVURLAsset, maxDimension: CGFloat) -> UIImage? {
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: maxDimension, height: maxDimension)
+        generator.requestedTimeToleranceBefore = CMTime(seconds: 2, preferredTimescale: 600)
+        generator.requestedTimeToleranceAfter = CMTime(seconds: 2, preferredTimescale: 600)
+        let time = CMTime(seconds: 0.5, preferredTimescale: 600)
+        if let cgImage = try? generator.copyCGImage(at: time, actualTime: nil) {
+            return UIImage(cgImage: cgImage)
+        }
+        if let cgImage = try? generator.copyCGImage(at: .zero, actualTime: nil) {
+            return UIImage(cgImage: cgImage)
+        }
+        return nil
     }
 }
 
