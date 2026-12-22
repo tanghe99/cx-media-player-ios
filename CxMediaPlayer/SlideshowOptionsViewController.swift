@@ -11,6 +11,9 @@ final class SlideshowOptionsViewController: UIViewController {
     var initialRepeat: Bool = false
     var initialShuffle: Bool = false
     var onStart: ((Int, Bool, Bool) -> Void)?
+    var onStop: (() -> Void)?
+    var showsStopOption = false
+    var onDismiss: (() -> Void)?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -51,7 +54,17 @@ final class SlideshowOptionsViewController: UIViewController {
         startButton.addTarget(self, action: #selector(startTapped), for: .touchUpInside)
         stack.addArrangedSubview(startButton)
 
-        preferredContentSize = CGSize(width: 340, height: 330)
+        if showsStopOption {
+            let stopButton = UIButton(type: .system)
+            stopButton.setTitle("停止幻灯片播放", for: .normal)
+            stopButton.titleLabel?.font = .preferredFont(forTextStyle: .subheadline)
+            stopButton.setTitleColor(.systemRed, for: .normal)
+            stopButton.heightAnchor.constraint(equalToConstant: 40).isActive = true
+            stopButton.addTarget(self, action: #selector(stopTapped), for: .touchUpInside)
+            stack.addArrangedSubview(stopButton)
+        }
+
+        preferredContentSize = CGSize(width: 340, height: showsStopOption ? 380 : 330)
     }
 
     private func makeSwitchRow(title: String, toggle: UISwitch, isOn: Bool) -> UIView {
@@ -67,7 +80,15 @@ final class SlideshowOptionsViewController: UIViewController {
     }
 
     @objc private func cancelTapped() {
-        dismiss(animated: true)
+        dismiss(animated: true) { self.onDismiss?() }
+    }
+
+    @objc private func stopTapped() {
+        let callback = onStop
+        dismiss(animated: true) {
+            callback?()
+            self.onDismiss?()
+        }
     }
 
     @objc private func startTapped() {
@@ -78,6 +99,7 @@ final class SlideshowOptionsViewController: UIViewController {
         let callback = onStart
         dismiss(animated: true) {
             callback?(interval, repeatAll, shuffle)
+            self.onDismiss?()
         }
     }
 }

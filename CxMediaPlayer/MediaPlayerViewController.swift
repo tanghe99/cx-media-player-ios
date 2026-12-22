@@ -50,6 +50,21 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     private var isPanelCollapsed = false
     private var videoShuffle = false
 
+    // MARK: 亮度/音量显示条
+    private enum RepeatMode: Int {
+        case all = 0   // 全部重复
+        case one = 1   // 单一重复
+        case off = 2   // 顺序播放
+    }
+
+    private let levelHUD = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterialDark))
+    private let levelIcon = UIImageView()
+    private let levelLabel = UILabel()
+    private let levelTrack = UIView()
+    private let levelFill = UIView()
+    private var levelFillWidth: NSLayoutConstraint?
+    private var levelHideTimer: Timer?
+
     // MARK: Loading
     private let loadingView = UIView()
     private let loadingSpinner = UIActivityIndicatorView(style: .large)
@@ -72,7 +87,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     private var speedIndex = 0
     private let speeds: [Float] = [1.0, 1.5, 2.0]
     private var playbackSpeed: Float = 1.0
-    private var videoRepeat = false
+    private var repeatMode: RepeatMode = .off
     private var videoFillMode = false
     private var isScrubbing = false
 
@@ -119,6 +134,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     deinit {
         slideshowTimer?.invalidate()
         controlsHideTimer?.invalidate()
+        levelHideTimer?.invalidate()
     }
 
     override var prefersStatusBarHidden: Bool {
@@ -141,7 +157,12 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         setupViews()
         setupGestures()
         loadSlideshowPrefs()
-        videoRepeat = UserDefaults.standard.bool(forKey: "video_repeat")
+        if let stored = UserDefaults.standard.object(forKey: "video_repeat_mode") as? Int,
+           let mode = RepeatMode(rawValue: stored) {
+            repeatMode = mode
+        } else if UserDefaults.standard.bool(forKey: "video_repeat") {
+            repeatMode = .all
+        }
         videoFillMode = UserDefaults.standard.bool(forKey: "video_fill_mode")
         videoShuffle = UserDefaults.standard.bool(forKey: "video_shuffle")
         updateFunctionButtons()
@@ -214,6 +235,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
 
         setupControlsOverlay()
         setupLoadingView()
+        setupLevelHUD()
     }
 
     private func setupControlsOverlay() {
@@ -433,6 +455,100 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         ])
     }
 
+    private func setupLevelHUD() {
+        levelHUD.alpha = 0
+        levelHUD.isUserInteractionEnabled = false
+        levelHUD.layer.cornerRadius = 14
+        levelHUD.clipsToBounds = true
+        levelHUD.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(levelHUD)
+
+        let content = levelHUD.contentView
+        levelIcon.tintColor = .white
+        levelIcon.contentMode = .scaleAspectFit
+        levelIcon.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(levelIcon)
+
+        levelLabel.textColor = .white
+        levelLabel.font = .monospacedDigitSystemFont(ofSize: 14, weight: .semibold)
+        levelLabel.textAlignment = .left
+        levelLabel.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(levelLabel)
+
+        levelTrack.backgroundColor = UIColor(white: 1, alpha: 0.24)
+        levelTrack.layer.cornerRadius = 3
+        levelTrack.clipsToBounds = true
+        levelTrack.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(levelTrack)
+
+        levelFill.backgroundColor = .white
+        levelFill.layer.cornerRadius = 3
+        levelFill.translatesAutoresizingMaskIntoConstraints = false
+        levelTrack.addSubview(levelFill)
+        levelFillWidth = levelFill.widthAnchor.constraint(equalTo: levelTrack.widthAnchor, multiplier: 0.5)
+        levelFillWidth?.isActive = true
+
+        NSLayoutConstraint.activate([
+            levelHUD.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            levelHUD.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: -70),
+            levelHUD.widthAnchor.constraint(equalToConstant: 220),
+            levelHUD.heightAnchor.constraint(equalToConstant: 76),
+
+            levelIcon.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
+            levelIcon.topAnchor.constraint(equalTo: content.topAnchor, constant: 14),
+            levelIcon.widthAnchor.constraint(equalToConstant: 24),
+            levelIcon.heightAnchor.constraint(equalToConstant: 24),
+
+            levelLabel.leadingAnchor.constraint(equalTo: levelIcon.trailingAnchor, constant: 10),
+            levelLabel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -14),
+            levelLabel.centerYAnchor.constraint(equalTo: levelIcon.centerYAnchor),
+
+            levelTrack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
+            levelTrack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
+            levelTrack.topAnchor.constraint(equalTo: levelIcon.bottomAnchor, constant: 12),
+            levelTrack.heightAnchor.constraint(equalToConstant: 6),
+
+            levelFill.leadingAnchor.constraint(equalTo: levelTrack.leadingAnchor),
+            levelFill.topAnchor.constraint(equalTo: levelTrack.topAnchor),
+            levelFill.bottomAnchor.constraint(equalTo: levelTrack.bottomAnchor)
+        ])
+    }
+
+    /// 显示亮度/音量条（value 为 nil 时只显示文字提示，用作模式切换提示）
+    private func showLevelHUD(symbol: String, title: String, value: CGFloat?, color: UIColor = .white) {
+        levelHideTimer?.invalidate()
+        let config = UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold)
+        levelIcon.image = UIImage(systemName: symbol, withConfiguration: config)
+        levelIcon.tintColor = color
+        levelLabel.text = title
+        levelTrack.isHidden = value == nil
+        if let value = value {
+            let ratio = max(0.02, min(1, value))
+            levelFillWidth?.isActive = false
+            levelFillWidth = levelFill.widthAnchor.constraint(equalTo: levelTrack.widthAnchor, multiplier: ratio)
+            levelFillWidth?.isActive = true
+            levelFill.backgroundColor = color
+            levelHUD.contentView.layoutIfNeeded()
+        }
+        UIView.animate(withDuration: 0.12, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+            self.levelHUD.alpha = 1
+        }
+    }
+
+    private func showHint(_ text: String, symbol: String, color: UIColor = .white) {
+        showLevelHUD(symbol: symbol, title: text, value: nil, color: color)
+        hideLevelHUDSoon(1.1)
+    }
+
+    private func hideLevelHUDSoon(_ delay: TimeInterval = 0.9) {
+        levelHideTimer?.invalidate()
+        levelHideTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+            UIView.animate(withDuration: 0.25, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+                self?.levelHUD.alpha = 0
+            }
+        }
+    }
+
     private func styleBarButton(_ button: UIButton, symbol: String, pointSize: CGFloat) {
         let config = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .semibold)
         button.setImage(UIImage(systemName: symbol, withConfiguration: config), for: .normal)
@@ -647,12 +763,20 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
                 }
             case .brightness:
                 let delta = panAxisHorizontal ? translation.x / width : translation.y / height
-                setBrightness(panStartBrightness + delta)
+                let raw = panStartBrightness + delta
+                setBrightness(raw)
+                let value = max(0.05, min(1.0, raw))
+                showLevelHUD(symbol: "sun.max.fill",
+                             title: String(format: "亮度 %d%%", Int((value * 100).rounded())),
+                             value: value, color: .systemYellow)
             case .volume:
                 let delta = Float(panAxisHorizontal ? translation.x / width : translation.y / height)
                 let value = max(0, min(1, panStartVolume + delta))
                 lastVolume = value
                 player?.volume = value
+                showLevelHUD(symbol: "speaker.wave.2.fill",
+                             title: String(format: "音量 %d%%", Int((value * 100).rounded())),
+                             value: CGFloat(value))
             case .zoomPan:
                 // 放大后拖动图片查看细节
                 let target = CGPoint(x: panStartTranslation.x + translation.x,
@@ -706,6 +830,9 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
                     zoomTranslation = clampedZoomTranslation(zoomTranslation, scale: zoomScale)
                     applyZoomTransform()
                 }
+            }
+            if panMode == .brightness || panMode == .volume {
+                hideLevelHUDSoon()
             }
             panMode = .none
         default:
@@ -940,11 +1067,24 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
 
     private func updateFunctionButtons() {
         speedButton.setTitle(speedText(playbackSpeed), for: .normal)
-        let repeatSymbol = videoRepeat ? "repeat.1" : "repeat"
+        let repeatSymbol: String
+        let repeatColor: UIColor
+        switch repeatMode {
+        case .all:
+            repeatSymbol = "repeat"
+            repeatColor = accentColor
+        case .one:
+            repeatSymbol = "repeat.1"
+            repeatColor = accentColor
+        case .off:
+            repeatSymbol = "arrow.forward"
+            repeatColor = .white
+        }
         repeatButton.setImage(UIImage(systemName: repeatSymbol,
                                       withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)),
                               for: .normal)
-        repeatButton.tintColor = videoRepeat ? accentColor : .white
+        repeatButton.tintColor = repeatColor
+        repeatButton.accessibilityLabel = repeatModeTitle(repeatMode)
         let fitSymbol = videoFillMode ? "aspectratio.fill" : "aspectratio"
         fitButton.setImage(UIImage(systemName: fitSymbol,
                                    withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)),
@@ -1015,10 +1155,31 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
                     toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
+    private func repeatModeTitle(_ mode: RepeatMode) -> String {
+        switch mode {
+        case .all: return "全部重复"
+        case .one: return "单一重复"
+        case .off: return "顺序播放"
+        }
+    }
+
     @objc private func repeatTapped() {
-        videoRepeat.toggle()
-        UserDefaults.standard.set(videoRepeat, forKey: "video_repeat")
+        // 循环按钮三态轮流：全部重复 → 单一重复 → 顺序播放 → 全部重复
+        switch repeatMode {
+        case .off: repeatMode = .all
+        case .all: repeatMode = .one
+        case .one: repeatMode = .off
+        }
+        UserDefaults.standard.set(repeatMode.rawValue, forKey: "video_repeat_mode")
         updateFunctionButtons()
+        let symbol: String
+        switch repeatMode {
+        case .all: symbol = "repeat"
+        case .one: symbol = "repeat.1"
+        case .off: symbol = "arrow.forward"
+        }
+        showHint(repeatModeTitle(repeatMode), symbol: symbol,
+                 color: repeatMode == .off ? .white : accentColor)
         scheduleAutoHide()
     }
 
@@ -1297,15 +1458,8 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: playerItem, queue: .main) { [weak self] _ in
                 guard let self = self, let player = self.player else { return }
-                if self.videoRepeat {
-                    player.seek(to: .zero)
-                    if self.playbackSpeed == 1.0 {
-                        player.play()
-                    } else {
-                        player.playImmediately(atRate: self.playbackSpeed)
-                    }
-                    self.updatePlayPauseIcon()
-                    if self.controlsVisible { self.scheduleAutoHide() }
+                if self.repeatMode == .one {
+                    self.replayCurrent(player: player)
                 } else if self.videoShuffle, self.items.count > 1 {
                     let candidates = self.items.indices.filter { $0 != self.currentIndex }
                     if let target = candidates.randomElement() {
@@ -1315,6 +1469,16 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
                         self.updatePlayPauseIcon()
                         self.setControlsVisible(true, animated: true)
                     }
+                } else if self.repeatMode == .all {
+                    if self.items.count > 1 {
+                        let target = self.currentIndex + 1 < self.items.count ? self.currentIndex + 1 : 0
+                        self.switchTo(target, direction: -1)
+                    } else {
+                        self.replayCurrent(player: player)
+                    }
+                } else if self.currentIndex < self.items.count - 1 {
+                    // 顺序播放：按列表顺序播放下一个，最后一个播放结束停止
+                    self.switchTo(self.currentIndex + 1, direction: -1)
                 } else {
                     self.updatePlayPauseIcon()
                     self.setControlsVisible(true, animated: true)
@@ -1326,6 +1490,17 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         } else {
             newPlayer.playImmediately(atRate: playbackSpeed)
         }
+    }
+
+    private func replayCurrent(player: AVPlayer) {
+        player.seek(to: .zero)
+        if playbackSpeed == 1.0 {
+            player.play()
+        } else {
+            player.playImmediately(atRate: playbackSpeed)
+        }
+        updatePlayPauseIcon()
+        if controlsVisible { scheduleAutoHide() }
     }
 
     private func releasePlayer() {
@@ -1429,14 +1604,6 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         defaults.set(slideShuffle, forKey: "slideshow_shuffle")
     }
 
-    @objc private func slideshowTapped() {
-        if slideshowActive {
-            stopSlideshow()
-        } else {
-            presentSlideshowOptions()
-        }
-    }
-
     private func presentSlideshowOptions() {
         loadSlideshowPrefs()
         let options = SlideshowOptionsViewController()
@@ -1450,6 +1617,13 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             self.slideShuffle = shuffle
             self.saveSlideshowPrefs()
             self.startSlideshow()
+        }
+        options.onStop = { [weak self] in
+            self?.stopSlideshow()
+        }
+        options.showsStopOption = slideshowActive
+        options.onDismiss = { [weak self] in
+            self?.scheduleAutoHide()
         }
         let navigation = UINavigationController(rootViewController: options)
         navigation.modalPresentationStyle = .formSheet
@@ -1495,27 +1669,9 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     // MARK: - 顶部更多菜单 / 锁定 / 收起 / 随机
 
     @objc private func moreTapped() {
+        // 右上角「…」直接打开幻灯片播放设置
         cancelAutoHide()
-        let sheet = UIAlertController(title: "更多", message: nil, preferredStyle: .actionSheet)
-        if isCurrentItemVideo {
-            sheet.addAction(UIAlertAction(title: videoShuffle ? "关闭随机播放" : "随机播放", style: .default) { [weak self] _ in
-                self?.shuffleTapped()
-            })
-        }
-        sheet.addAction(UIAlertAction(title: slideshowActive ? "停止幻灯片播放" : "幻灯片播放", style: .default) { [weak self] _ in
-            self?.slideshowTapped()
-        })
-        sheet.addAction(UIAlertAction(title: "幻灯片设置…", style: .default) { [weak self] _ in
-            self?.presentSlideshowOptions()
-        })
-        sheet.addAction(UIAlertAction(title: "取消", style: .cancel) { [weak self] _ in
-            self?.scheduleAutoHide()
-        })
-        if let popover = sheet.popoverPresentationController {
-            popover.sourceView = moreButton
-            popover.sourceRect = moreButton.bounds
-        }
-        present(sheet, animated: true)
+        presentSlideshowOptions()
     }
 
     @objc private func lockTapped() {
