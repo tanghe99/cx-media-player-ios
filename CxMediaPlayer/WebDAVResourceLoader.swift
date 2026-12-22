@@ -94,7 +94,7 @@ private final class StreamTask: NSObject, URLSessionDataDelegate {
         self.headers = headers
         if let dataRequest = loadingRequest.dataRequest {
             self.requestedOffset = dataRequest.requestedOffset
-            self.requestedLength = dataRequest.requestedLength
+            self.requestedLength = Int64(dataRequest.requestedLength)
             self.requestsToEnd = dataRequest.requestsAllDataToEndOfResource
         } else {
             self.isHeadOnly = true
