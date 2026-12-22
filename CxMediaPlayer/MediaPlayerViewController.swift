@@ -9,6 +9,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         case page
         case brightness
         case volume
+        case zoomPan
     }
 
     private let items: [MediaItem]
@@ -20,36 +21,73 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     private var playerLayer: AVPlayerLayer?
     private var player: AVPlayer?
 
+    // MARK: Controls overlay
+    private let controlsContainer = UIView()
+    private let titlePill = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
+    private let titleLabel = UILabel()
     private let backButton = UIButton(type: .system)
     private let slideshowButton = UIButton(type: .system)
+    private let bottomPanel = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
+    private let positionLabel = UILabel()
+    private let durationLabel = UILabel()
+    private let progressSlider = UISlider()
+    private let prevButton = UIButton(type: .system)
+    private let rewindButton = UIButton(type: .system)
+    private let playPauseButton = UIButton(type: .system)
+    private let forwardButton = UIButton(type: .system)
+    private let nextButton = UIButton(type: .system)
     private let speedButton = UIButton(type: .system)
+    private let repeatButton = UIButton(type: .system)
+    private let fitButton = UIButton(type: .system)
+    private let rotateButton = UIButton(type: .system)
+
+    // MARK: Loading
     private let loadingView = UIView()
     private let loadingSpinner = UIActivityIndicatorView(style: .large)
     private let loadingLabel = UILabel()
 
+    // MARK: Gesture / zoom state
     private var zoomScale: CGFloat = 1
+    private var zoomTranslation: CGPoint = .zero
     private var pinchStartScale: CGFloat = 1
+    private var pinchStartTranslation: CGPoint = .zero
     private var panMode: PanMode = .none
     private var panAxisHorizontal = false
     private var panStartBrightness: CGFloat = 0.5
     private var panStartVolume: Float = 1
+    private var panStartTranslation: CGPoint = .zero
     private var lastVolume: Float = 1
+
+    // MARK: Playback state
+    private var speedIndex = 0
+    private let speeds: [Float] = [1.0, 1.5, 2.0]
+    private var playbackSpeed: Float = 1.0
+    private var videoRepeat = false
+    private var videoFillMode = false
+    private var isScrubbing = false
+
+    private var loadToken = 0
     private var itemObservation: NSKeyValueObservation?
+    private var timeControlObservation: NSKeyValueObservation?
+    private var durationObservation: NSKeyValueObservation?
+    private var timeObserver: Any?
+    private var endObserver: NSObjectProtocol?
     private var resourceLoader: WebDAVResourceLoader?
     private var streamingRemote = false
     private var currentMediaItem: MediaItem?
 
-    private var speedIndex = 0
-    private let speeds: [Float] = [1.0, 1.5, 2.0]
-    private var playbackSpeed: Float = 1.0
+    // MARK: Controls auto-hide
+    private var controlsVisible = true
+    private var controlsHideTimer: Timer?
 
-    private var loadToken = 0
-
+    // MARK: Slideshow
     private var slideshowActive = false
     private var slideshowTimer: Timer?
     private var slideIntervalMs = 4000
     private var slideRepeat = false
     private var slideShuffle = false
+
+    private let accentColor = UIColor(red: 0.32, green: 0.60, blue: 1.0, alpha: 1.0)
 
     init(items: [MediaItem], startIndex: Int) {
         self.items = items
@@ -68,6 +106,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
 
     deinit {
         slideshowTimer?.invalidate()
+        controlsHideTimer?.invalidate()
     }
 
     override var prefersStatusBarHidden: Bool {
@@ -90,6 +129,9 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         setupViews()
         setupGestures()
         loadSlideshowPrefs()
+        videoRepeat = UserDefaults.standard.bool(forKey: "video_repeat")
+        videoFillMode = UserDefaults.standard.bool(forKey: "video_fill_mode")
+        updateFunctionButtons()
         if !items.isEmpty {
             showItem(at: currentIndex)
         }
@@ -138,24 +180,6 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         imageView.translatesAutoresizingMaskIntoConstraints = false
         stageView.addSubview(imageView)
 
-        loadingView.backgroundColor = UIColor(white: 0, alpha: 0.55)
-        loadingView.layer.cornerRadius = 14
-        loadingView.isHidden = true
-        loadingView.translatesAutoresizingMaskIntoConstraints = false
-        stageView.addSubview(loadingView)
-
-        loadingSpinner.color = .white
-        loadingSpinner.hidesWhenStopped = true
-        loadingSpinner.translatesAutoresizingMaskIntoConstraints = false
-        loadingView.addSubview(loadingSpinner)
-
-        loadingLabel.textColor = .white
-        loadingLabel.font = .systemFont(ofSize: 14, weight: .medium)
-        loadingLabel.numberOfLines = 0
-        loadingLabel.textAlignment = .center
-        loadingLabel.translatesAutoresizingMaskIntoConstraints = false
-        loadingView.addSubview(loadingLabel)
-
         NSLayoutConstraint.activate([
             stageView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             stageView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -170,12 +194,191 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             imageView.leadingAnchor.constraint(equalTo: stageView.leadingAnchor),
             imageView.trailingAnchor.constraint(equalTo: stageView.trailingAnchor),
             imageView.topAnchor.constraint(equalTo: stageView.topAnchor),
-            imageView.bottomAnchor.constraint(equalTo: stageView.bottomAnchor),
+            imageView.bottomAnchor.constraint(equalTo: stageView.bottomAnchor)
+        ])
 
-            loadingView.centerXAnchor.constraint(equalTo: stageView.centerXAnchor),
-            loadingView.centerYAnchor.constraint(equalTo: stageView.centerYAnchor),
-            loadingView.leadingAnchor.constraint(greaterThanOrEqualTo: stageView.leadingAnchor, constant: 24),
-            loadingView.trailingAnchor.constraint(lessThanOrEqualTo: stageView.trailingAnchor, constant: -24),
+        setupControlsOverlay()
+        setupLoadingView()
+    }
+
+    private func setupControlsOverlay() {
+        controlsContainer.backgroundColor = .clear
+        controlsContainer.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(controlsContainer)
+        NSLayoutConstraint.activate([
+            controlsContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            controlsContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            controlsContainer.topAnchor.constraint(equalTo: view.topAnchor),
+            controlsContainer.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
+
+        // 顶部：返回 / 标题 / 幻灯片，尽量贴近屏幕顶端
+        styleGlassCircleButton(backButton, symbol: "chevron.left")
+        backButton.addTarget(self, action: #selector(goBack), for: .touchUpInside)
+        styleGlassCircleButton(slideshowButton, symbol: "play.rectangle")
+        slideshowButton.addTarget(self, action: #selector(slideshowTapped), for: .touchUpInside)
+
+        titlePill.layer.cornerRadius = 16
+        titlePill.clipsToBounds = true
+        titlePill.layer.borderWidth = 0.8
+        titlePill.layer.borderColor = UIColor(white: 1, alpha: 0.16).cgColor
+        titlePill.translatesAutoresizingMaskIntoConstraints = false
+
+        titleLabel.textColor = .white
+        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        titleLabel.textAlignment = .center
+        titleLabel.lineBreakMode = .byTruncatingMiddle
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titlePill.contentView.addSubview(titleLabel)
+
+        controlsContainer.addSubview(backButton)
+        controlsContainer.addSubview(slideshowButton)
+        controlsContainer.addSubview(titlePill)
+
+        // 底部：进度 + 传输控制 + 功能按钮
+        bottomPanel.layer.cornerRadius = 26
+        bottomPanel.clipsToBounds = true
+        bottomPanel.layer.borderWidth = 0.8
+        bottomPanel.layer.borderColor = UIColor(white: 1, alpha: 0.16).cgColor
+        bottomPanel.translatesAutoresizingMaskIntoConstraints = false
+        controlsContainer.addSubview(bottomPanel)
+
+        positionLabel.text = "00:00"
+        durationLabel.text = "--:--"
+        for label in [positionLabel, durationLabel] {
+            label.textColor = UIColor(white: 1, alpha: 0.85)
+            label.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+            label.translatesAutoresizingMaskIntoConstraints = false
+            label.widthAnchor.constraint(equalToConstant: 48).isActive = true
+        }
+        positionLabel.textAlignment = .left
+        durationLabel.textAlignment = .right
+
+        progressSlider.minimumTrackTintColor = .white
+        progressSlider.maximumTrackTintColor = UIColor(white: 1, alpha: 0.25)
+        progressSlider.setThumbImage(MediaPlayerViewController.circleImage(diameter: 15), for: .normal)
+        progressSlider.translatesAutoresizingMaskIntoConstraints = false
+        progressSlider.addTarget(self, action: #selector(sliderTouchDown), for: .touchDown)
+        progressSlider.addTarget(self, action: #selector(sliderValueChanged(_:)), for: .valueChanged)
+        progressSlider.addTarget(self, action: #selector(sliderTouchUp),
+                                for: [.touchUpInside, .touchUpOutside, .touchCancel])
+
+        stylePanelButton(prevButton, symbol: "backward.end.fill", size: 40)
+        prevButton.addTarget(self, action: #selector(prevTapped), for: .touchUpInside)
+        stylePanelButton(rewindButton, symbol: "gobackward.10", size: 40)
+        rewindButton.addTarget(self, action: #selector(rewindTapped), for: .touchUpInside)
+        stylePanelButton(forwardButton, symbol: "goforward.10", size: 40)
+        forwardButton.addTarget(self, action: #selector(forwardTapped), for: .touchUpInside)
+        stylePanelButton(nextButton, symbol: "forward.end.fill", size: 40)
+        nextButton.addTarget(self, action: #selector(nextTapped), for: .touchUpInside)
+
+        playPauseButton.backgroundColor = .white
+        playPauseButton.tintColor = .black
+        playPauseButton.layer.cornerRadius = 24
+        playPauseButton.translatesAutoresizingMaskIntoConstraints = false
+        playPauseButton.widthAnchor.constraint(equalToConstant: 48).isActive = true
+        playPauseButton.heightAnchor.constraint(equalToConstant: 48).isActive = true
+        playPauseButton.addTarget(self, action: #selector(playPauseTapped), for: .touchUpInside)
+
+        speedButton.setTitle("1x", for: .normal)
+        speedButton.setTitleColor(.white, for: .normal)
+        speedButton.titleLabel?.font = .systemFont(ofSize: 13, weight: .semibold)
+        speedButton.addTarget(self, action: #selector(speedTapped), for: .touchUpInside)
+        stylePanelButton(speedButton, symbol: nil, size: 38)
+
+        stylePanelButton(repeatButton, symbol: "repeat", size: 38)
+        repeatButton.addTarget(self, action: #selector(repeatTapped), for: .touchUpInside)
+        stylePanelButton(fitButton, symbol: "aspectratio", size: 38)
+        fitButton.addTarget(self, action: #selector(fitTapped), for: .touchUpInside)
+        stylePanelButton(rotateButton, symbol: "rotate.right", size: 38)
+        rotateButton.addTarget(self, action: #selector(rotateTapped), for: .touchUpInside)
+
+        let progressRow = UIStackView(arrangedSubviews: [positionLabel, progressSlider, durationLabel])
+        progressRow.axis = .horizontal
+        progressRow.alignment = .center
+        progressRow.spacing = 8
+
+        let transportRow = UIStackView(arrangedSubviews: [prevButton, rewindButton, playPauseButton, forwardButton, nextButton])
+        transportRow.axis = .horizontal
+        transportRow.alignment = .center
+        transportRow.distribution = .equalSpacing
+        transportRow.spacing = 6
+
+        let functionsRow = UIStackView(arrangedSubviews: [speedButton, repeatButton, fitButton, rotateButton])
+        functionsRow.axis = .horizontal
+        functionsRow.alignment = .center
+        functionsRow.distribution = .equalSpacing
+        functionsRow.spacing = 12
+
+        let panelStack = UIStackView(arrangedSubviews: [progressRow, transportRow, functionsRow])
+        panelStack.axis = .vertical
+        panelStack.alignment = .fill
+        panelStack.spacing = 10
+        panelStack.isLayoutMarginsRelativeArrangement = true
+        panelStack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14)
+        panelStack.translatesAutoresizingMaskIntoConstraints = false
+        bottomPanel.contentView.addSubview(panelStack)
+
+        NSLayoutConstraint.activate([
+            backButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 12),
+            backButton.topAnchor.constraint(equalTo: controlsContainer.topAnchor, constant: 4),
+            backButton.widthAnchor.constraint(equalToConstant: 44),
+            backButton.heightAnchor.constraint(equalToConstant: 44),
+
+            slideshowButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -12),
+            slideshowButton.topAnchor.constraint(equalTo: controlsContainer.topAnchor, constant: 4),
+            slideshowButton.widthAnchor.constraint(equalToConstant: 44),
+            slideshowButton.heightAnchor.constraint(equalToConstant: 44),
+
+            titleLabel.leadingAnchor.constraint(equalTo: titlePill.contentView.leadingAnchor, constant: 12),
+            titleLabel.trailingAnchor.constraint(equalTo: titlePill.contentView.trailingAnchor, constant: -12),
+            titleLabel.topAnchor.constraint(equalTo: titlePill.contentView.topAnchor),
+            titleLabel.bottomAnchor.constraint(equalTo: titlePill.contentView.bottomAnchor),
+
+            titlePill.centerXAnchor.constraint(equalTo: controlsContainer.centerXAnchor),
+            titlePill.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 4),
+            titlePill.heightAnchor.constraint(equalToConstant: 32),
+            titlePill.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: 8),
+            titlePill.trailingAnchor.constraint(lessThanOrEqualTo: slideshowButton.leadingAnchor, constant: -8),
+
+            panelStack.leadingAnchor.constraint(equalTo: bottomPanel.contentView.leadingAnchor),
+            panelStack.trailingAnchor.constraint(equalTo: bottomPanel.contentView.trailingAnchor),
+            panelStack.topAnchor.constraint(equalTo: bottomPanel.contentView.topAnchor),
+            panelStack.bottomAnchor.constraint(equalTo: bottomPanel.contentView.bottomAnchor),
+
+            bottomPanel.leadingAnchor.constraint(equalTo: controlsContainer.leadingAnchor, constant: 12),
+            bottomPanel.trailingAnchor.constraint(equalTo: controlsContainer.trailingAnchor, constant: -12),
+            bottomPanel.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -10)
+        ])
+        updateSlideshowButton()
+    }
+
+    private func setupLoadingView() {
+        loadingView.backgroundColor = UIColor(white: 0.06, alpha: 0.82)
+        loadingView.layer.cornerRadius = 18
+        loadingView.layer.borderWidth = 0.8
+        loadingView.layer.borderColor = UIColor(white: 1, alpha: 0.14).cgColor
+        loadingView.isHidden = true
+        loadingView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(loadingView)
+
+        loadingSpinner.color = .white
+        loadingSpinner.hidesWhenStopped = true
+        loadingSpinner.translatesAutoresizingMaskIntoConstraints = false
+        loadingView.addSubview(loadingSpinner)
+
+        loadingLabel.textColor = .white
+        loadingLabel.font = .systemFont(ofSize: 14, weight: .medium)
+        loadingLabel.numberOfLines = 0
+        loadingLabel.textAlignment = .center
+        loadingLabel.translatesAutoresizingMaskIntoConstraints = false
+        loadingView.addSubview(loadingLabel)
+
+        NSLayoutConstraint.activate([
+            loadingView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            loadingView.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            loadingView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 24),
+            loadingView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -24),
 
             loadingSpinner.topAnchor.constraint(equalTo: loadingView.topAnchor, constant: 18),
             loadingSpinner.centerXAnchor.constraint(equalTo: loadingView.centerXAnchor),
@@ -185,52 +388,63 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             loadingLabel.trailingAnchor.constraint(equalTo: loadingView.trailingAnchor, constant: -18),
             loadingLabel.bottomAnchor.constraint(equalTo: loadingView.bottomAnchor, constant: -16)
         ])
-
-        styleCircleButton(backButton, symbol: "chevron.left")
-        backButton.addTarget(self, action: #selector(goBack), for: .touchUpInside)
-        styleCircleButton(slideshowButton, symbol: "play.rectangle")
-        slideshowButton.addTarget(self, action: #selector(slideshowTapped), for: .touchUpInside)
-
-        speedButton.setTitle("1x", for: .normal)
-        speedButton.setTitleColor(.white, for: .normal)
-        speedButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
-        speedButton.backgroundColor = UIColor(white: 0, alpha: 0.45)
-        speedButton.layer.cornerRadius = 22
-        speedButton.translatesAutoresizingMaskIntoConstraints = false
-        speedButton.addTarget(self, action: #selector(speedTapped), for: .touchUpInside)
-        speedButton.isHidden = true
-
-        view.addSubview(backButton)
-        view.addSubview(slideshowButton)
-        view.addSubview(speedButton)
-
-        NSLayoutConstraint.activate([
-            backButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 12),
-            backButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 12),
-            backButton.widthAnchor.constraint(equalToConstant: 44),
-            backButton.heightAnchor.constraint(equalToConstant: 44),
-
-            slideshowButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -12),
-            slideshowButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 12),
-            slideshowButton.widthAnchor.constraint(equalToConstant: 44),
-            slideshowButton.heightAnchor.constraint(equalToConstant: 44),
-
-            speedButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -12),
-            speedButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
-            speedButton.widthAnchor.constraint(equalToConstant: 44),
-            speedButton.heightAnchor.constraint(equalToConstant: 44)
-        ])
-        updateSlideshowButton()
     }
 
-    private func styleCircleButton(_ button: UIButton, symbol: String) {
-        let config = UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold)
+    private func styleGlassCircleButton(_ button: UIButton, symbol: String) {
+        let diameter: CGFloat = 44
+        let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
+        blur.isUserInteractionEnabled = false
+        blur.layer.cornerRadius = diameter / 2
+        blur.clipsToBounds = true
+        blur.translatesAutoresizingMaskIntoConstraints = false
+        button.insertSubview(blur, at: 0)
+        NSLayoutConstraint.activate([
+            blur.leadingAnchor.constraint(equalTo: button.leadingAnchor),
+            blur.trailingAnchor.constraint(equalTo: button.trailingAnchor),
+            blur.topAnchor.constraint(equalTo: button.topAnchor),
+            blur.bottomAnchor.constraint(equalTo: button.bottomAnchor)
+        ])
+        button.layer.cornerRadius = diameter / 2
+        button.layer.borderWidth = 0.8
+        button.layer.borderColor = UIColor(white: 1, alpha: 0.20).cgColor
+        button.layer.shadowColor = UIColor.black.cgColor
+        button.layer.shadowOpacity = 0.25
+        button.layer.shadowRadius = 6
+        button.layer.shadowOffset = CGSize(width: 0, height: 2)
+        let config = UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)
         button.setImage(UIImage(systemName: symbol, withConfiguration: config), for: .normal)
         button.tintColor = .white
-        button.backgroundColor = UIColor(white: 0, alpha: 0.45)
-        button.layer.cornerRadius = 22
         button.translatesAutoresizingMaskIntoConstraints = false
     }
+
+    private func stylePanelButton(_ button: UIButton, symbol: String?, size: CGFloat) {
+        if let symbol = symbol {
+            let config = UIImage.SymbolConfiguration(pointSize: size >= 48 ? 20 : 16, weight: .semibold)
+            button.setImage(UIImage(systemName: symbol, withConfiguration: config), for: .normal)
+        }
+        button.tintColor = .white
+        button.backgroundColor = UIColor(white: 1, alpha: 0.10)
+        button.layer.cornerRadius = size / 2
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.widthAnchor.constraint(equalToConstant: size).isActive = true
+        button.heightAnchor.constraint(equalToConstant: size).isActive = true
+    }
+
+    private static func circleImage(diameter: CGFloat) -> UIImage {
+        let size = CGSize(width: diameter, height: diameter)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        let image = renderer.image { ctx in
+            ctx.cgContext.setFillColor(UIColor.white.cgColor)
+            ctx.cgContext.fillEllipse(in: CGRect(origin: .zero, size: size).insetBy(dx: 1, dy: 1))
+            ctx.cgContext.setFillColor(UIColor(white: 0, alpha: 0.18).cgColor)
+            ctx.cgContext.fillEllipse(in: CGRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5))
+            ctx.cgContext.setFillColor(UIColor.white.cgColor)
+            ctx.cgContext.fillEllipse(in: CGRect(origin: .zero, size: size).insetBy(dx: 2.5, dy: 2.5))
+        }
+        return image.withRenderingMode(.alwaysOriginal)
+    }
+
+    // MARK: - Gestures
 
     private func setupGestures() {
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
@@ -241,19 +455,46 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
         pinch.delegate = self
         view.addGestureRecognizer(pinch)
+
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+        tap.delegate = self
+        view.addGestureRecognizer(tap)
     }
 
-    // MARK: - Gestures
+    private func isDescendant(_ candidate: UIView?, of ancestor: UIView) -> Bool {
+        var current = candidate
+        while let v = current {
+            if v === ancestor { return true }
+            current = v.superview
+        }
+        return false
+    }
+
+    private func touchHitsControl(_ touch: UITouch) -> Bool {
+        guard let touched = touch.view else { return false }
+        if touched is UIControl { return true }
+        if isDescendant(touched, of: bottomPanel) || isDescendant(touched, of: titlePill) { return true }
+        if isDescendant(touched, of: backButton) || isDescendant(touched, of: slideshowButton) { return true }
+        // 向上查找是否为某个 UIControl 的子视图（如按钮里的毛玻璃）
+        var current: UIView? = touched
+        while let v = current {
+            if v is UIControl { return true }
+            if v === view { break }
+            current = v.superview
+        }
+        return false
+    }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        if touch.view is UIControl {
-            return false
-        }
+        if touchHitsControl(touch) { return false }
         return true
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer is UIPanGestureRecognizer {
+            if items.indices.contains(currentIndex), items[currentIndex].kind == .image, zoomScale > 1.01 {
+                return true
+            }
             return zoomScale <= 1.01
         }
         if gestureRecognizer is UIPinchGestureRecognizer {
@@ -261,6 +502,14 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             return items[currentIndex].kind == .image
         }
         return true
+    }
+
+    @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
+        if controlsVisible {
+            setControlsVisible(false, animated: true)
+        } else {
+            setControlsVisible(true, animated: true)
+        }
     }
 
     @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
@@ -274,6 +523,10 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             panMode = .undecided
             panStartBrightness = currentBrightness()
             panStartVolume = player?.volume ?? lastVolume
+            panStartTranslation = zoomTranslation
+            if isZoomedImage {
+                panMode = .zoomPan
+            }
         case .changed:
             if panMode == .undecided {
                 let horizontalDominant = abs(translation.x) > 8 && abs(translation.x) > abs(translation.y)
@@ -296,6 +549,9 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
                         panAxisHorizontal = true
                     }
                 }
+                if panMode == .page && controlsVisible {
+                    setControlsVisible(false, animated: true)
+                }
             }
             switch panMode {
             case .page:
@@ -314,6 +570,12 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
                 let value = max(0, min(1, panStartVolume + delta))
                 lastVolume = value
                 player?.volume = value
+            case .zoomPan:
+                // 放大后拖动图片查看细节
+                let target = CGPoint(x: panStartTranslation.x + translation.x,
+                                     y: panStartTranslation.y + translation.y)
+                zoomTranslation = clampedZoomTranslation(target, scale: zoomScale)
+                applyZoomTransform()
             default:
                 break
             }
@@ -348,6 +610,9 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
                         }
                     }
                 }
+            } else if panMode == .zoomPan {
+                zoomTranslation = clampedZoomTranslation(zoomTranslation, scale: zoomScale)
+                applyZoomTransform()
             }
             panMode = .none
         default:
@@ -357,23 +622,70 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
 
     @objc private func handlePinch(_ gesture: UIPinchGestureRecognizer) {
         guard items.indices.contains(currentIndex), items[currentIndex].kind == .image else { return }
+        let center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
         switch gesture.state {
         case .began:
             pinchStartScale = zoomScale
+            pinchStartTranslation = zoomTranslation
         case .changed:
-            let scale = max(1, min(3, pinchStartScale * gesture.scale))
-            zoomScale = scale
-            imageView.transform = CGAffineTransform(scaleX: scale, y: scale)
+            let newScale = max(1, min(4, pinchStartScale * gesture.scale))
+            if newScale <= 1.005 {
+                zoomScale = 1
+                zoomTranslation = .zero
+                applyZoomTransform()
+                return
+            }
+            // 以双指中心为缩放锚点
+            let point = gesture.location(in: view)
+            let qx = (point.x - center.x - pinchStartTranslation.x) / pinchStartScale
+            let qy = (point.y - center.y - pinchStartTranslation.y) / pinchStartScale
+            var tx = point.x - center.x - newScale * qx
+            var ty = point.y - center.y - newScale * qy
+            if !tx.isFinite { tx = pinchStartTranslation.x }
+            if !ty.isFinite { ty = pinchStartTranslation.y }
+            zoomScale = newScale
+            zoomTranslation = clampedZoomTranslation(CGPoint(x: tx, y: ty), scale: newScale)
+            applyZoomTransform()
         case .ended, .cancelled, .failed:
             if zoomScale <= 1.02 {
-                zoomScale = 1
-                UIView.animate(withDuration: 0.2) {
-                    self.imageView.transform = .identity
-                }
+                resetZoom()
+            } else {
+                zoomTranslation = clampedZoomTranslation(zoomTranslation, scale: zoomScale)
+                applyZoomTransform()
             }
         default:
             break
         }
+    }
+
+    private var isZoomedImage: Bool {
+        guard items.indices.contains(currentIndex), items[currentIndex].kind == .image else { return false }
+        return zoomScale > 1.01
+    }
+
+    private func applyZoomTransform() {
+        imageView.transform = CGAffineTransform(translationX: zoomTranslation.x, y: zoomTranslation.y)
+            .scaledBy(x: zoomScale, y: zoomScale)
+    }
+
+    private func resetZoom() {
+        zoomScale = 1
+        zoomTranslation = .zero
+        imageView.transform = .identity
+    }
+
+    /// 限制放大后的平移范围，避免图片被拖出屏幕
+    private func clampedZoomTranslation(_ translation: CGPoint, scale: CGFloat) -> CGPoint {
+        guard let image = imageView.image, image.size.width > 0, image.size.height > 0 else { return .zero }
+        let bounds = imageView.bounds.size
+        guard bounds.width > 0, bounds.height > 0 else { return translation }
+        let fitScale = min(bounds.width / image.size.width, bounds.height / image.size.height)
+        let contentW = image.size.width * fitScale
+        let contentH = image.size.height * fitScale
+        let maxX = max(0, (contentW * scale - bounds.width) / 2)
+        let maxY = max(0, (contentH * scale - bounds.height) / 2)
+        return CGPoint(x: max(-maxX, min(maxX, translation.x)),
+                       y: max(-maxY, min(maxY, translation.y)))
     }
 
     private func currentBrightness() -> CGFloat {
@@ -392,6 +704,246 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         }
     }
 
+    // MARK: - Controls visibility
+
+    private var isCurrentItemVideo: Bool {
+        return items.indices.contains(currentIndex) && items[currentIndex].kind == .video
+    }
+
+    private func setControlsVisible(_ visible: Bool, animated: Bool) {
+        if controlsVisible == visible && controlsContainer.isHidden == !visible && controlsContainer.alpha == (visible ? 1 : 0) {
+            if visible && isCurrentItemVideo && player?.timeControlStatus == .playing && !isScrubbing {
+                scheduleAutoHide()
+            }
+            return
+        }
+        cancelAutoHide()
+        controlsVisible = visible
+        if visible {
+            controlsContainer.isHidden = false
+            controlsContainer.isUserInteractionEnabled = true
+        } else {
+            controlsContainer.isUserInteractionEnabled = false
+        }
+        let apply = {
+            self.controlsContainer.alpha = visible ? 1 : 0
+            self.bottomPanel.transform = visible ? .identity : CGAffineTransform(translationX: 0, y: 14)
+        }
+        let complete: (Bool) -> Void = { _ in
+            if !visible {
+                self.controlsContainer.isHidden = true
+            } else if self.isCurrentItemVideo && self.player?.timeControlStatus == .playing && !self.isScrubbing {
+                self.scheduleAutoHide()
+            }
+        }
+        if animated {
+            UIView.animate(withDuration: 0.22, delay: 0,
+                           options: [.beginFromCurrentState, .curveEaseOut],
+                           animations: apply, completion: complete)
+        } else {
+            apply()
+            complete(true)
+        }
+    }
+
+    private func scheduleAutoHide() {
+        cancelAutoHide()
+        guard isCurrentItemVideo,
+              controlsVisible,
+              !isScrubbing,
+              player?.timeControlStatus == .playing else { return }
+        controlsHideTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: false) { [weak self] _ in
+            self?.setControlsVisible(false, animated: true)
+        }
+    }
+
+    private func cancelAutoHide() {
+        controlsHideTimer?.invalidate()
+        controlsHideTimer = nil
+    }
+
+    private func handleTimeControlChange() {
+        updatePlayPauseIcon()
+        guard let player = player else { return }
+        if player.timeControlStatus == .playing {
+            if controlsVisible {
+                scheduleAutoHide()
+            }
+        } else if player.timeControlStatus == .paused {
+            cancelAutoHide()
+            if !controlsVisible && !isScrubbing {
+                setControlsVisible(true, animated: true)
+            }
+        }
+    }
+
+    private func updatePlayPauseIcon() {
+        let playing = player?.timeControlStatus == .playing
+        let symbol = playing ? "pause.fill" : "play.fill"
+        let config = UIImage.SymbolConfiguration(pointSize: 20, weight: .bold)
+        playPauseButton.setImage(UIImage(systemName: symbol, withConfiguration: config), for: .normal)
+    }
+
+    private func updateTransportButtons() {
+        let hasPrev = currentIndex > 0
+        let hasNext = currentIndex < items.count - 1
+        prevButton.isEnabled = hasPrev
+        nextButton.isEnabled = hasNext
+        prevButton.alpha = hasPrev ? 1 : 0.3
+        nextButton.alpha = hasNext ? 1 : 0.3
+    }
+
+    private func updateFunctionButtons() {
+        speedButton.setTitle(speedText(playbackSpeed), for: .normal)
+        let repeatSymbol = videoRepeat ? "repeat.1" : "repeat"
+        repeatButton.setImage(UIImage(systemName: repeatSymbol,
+                                      withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)),
+                              for: .normal)
+        repeatButton.tintColor = videoRepeat ? accentColor : .white
+        let fitSymbol = videoFillMode ? "aspectratio.fill" : "aspectratio"
+        fitButton.setImage(UIImage(systemName: fitSymbol,
+                                   withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)),
+                            for: .normal)
+        fitButton.tintColor = videoFillMode ? accentColor : .white
+    }
+
+    private func speedText(_ value: Float) -> String {
+        if value == floor(value) {
+            return "\(Int(value))x"
+        }
+        return String(format: "%.2gx", value)
+    }
+
+    // MARK: - Playback controls
+
+    @objc private func playPauseTapped() {
+        guard let player = player else { return }
+        if player.timeControlStatus == .playing {
+            player.pause()
+        } else {
+            if let item = player.currentItem, item.duration.isNumeric,
+               CMTimeCompare(player.currentTime(), item.duration) >= 0 {
+                player.seek(to: .zero)
+            }
+            if playbackSpeed == 1.0 {
+                player.play()
+            } else {
+                player.playImmediately(atRate: playbackSpeed)
+            }
+        }
+        updatePlayPauseIcon()
+        scheduleAutoHide()
+    }
+
+    @objc private func prevTapped() {
+        guard currentIndex > 0 else { return }
+        switchTo(currentIndex - 1, direction: 1)
+    }
+
+    @objc private func nextTapped() {
+        guard currentIndex < items.count - 1 else { return }
+        switchTo(currentIndex + 1, direction: -1)
+    }
+
+    @objc private func rewindTapped() {
+        seek(by: -10)
+        scheduleAutoHide()
+    }
+
+    @objc private func forwardTapped() {
+        seek(by: 10)
+        scheduleAutoHide()
+    }
+
+    private func seek(by delta: Double) {
+        guard let player = player, let item = player.currentItem else { return }
+        var target = player.currentTime().seconds + delta
+        if !target.isFinite { target = 0 }
+        let total = item.duration.seconds
+        if total.isFinite && total > 0 {
+            target = min(max(0, target), total)
+        } else {
+            target = max(0, target)
+        }
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
+                    toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
+    @objc private func repeatTapped() {
+        videoRepeat.toggle()
+        UserDefaults.standard.set(videoRepeat, forKey: "video_repeat")
+        updateFunctionButtons()
+        scheduleAutoHide()
+    }
+
+    @objc private func fitTapped() {
+        videoFillMode.toggle()
+        UserDefaults.standard.set(videoFillMode, forKey: "video_fill_mode")
+        playerLayer?.videoGravity = videoFillMode ? .resizeAspectFill : .resizeAspect
+        updateFunctionButtons()
+        scheduleAutoHide()
+    }
+
+    @objc private func rotateTapped() {
+        defer { scheduleAutoHide() }
+        guard let windowScene = view.window?.windowScene else { return }
+        let isLandscape = windowScene.interfaceOrientation.isLandscape
+        let targetMask: UIInterfaceOrientationMask = isLandscape ? .portrait : .landscapeRight
+        if #available(iOS 16.0, *) {
+            setNeedsUpdateOfSupportedInterfaceOrientations()
+            windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: targetMask)) { _ in }
+        } else {
+            let orientation: UIInterfaceOrientation = isLandscape ? .portrait : .landscapeRight
+            UIDevice.current.setValue(orientation.rawValue, forKey: "orientation")
+            UIViewController.attemptRotationToDeviceOrientation()
+        }
+    }
+
+    // MARK: - Progress slider
+
+    @objc private func sliderTouchDown() {
+        isScrubbing = true
+        cancelAutoHide()
+    }
+
+    @objc private func sliderValueChanged(_ sender: UISlider) {
+        guard isCurrentItemVideo, let player = player, let item = player.currentItem else { return }
+        let total = item.duration.seconds
+        guard total.isFinite, total > 0 else { return }
+        let target = Double(sender.value) * total
+        positionLabel.text = formatTime(target)
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
+                    toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
+    @objc private func sliderTouchUp() {
+        isScrubbing = false
+        scheduleAutoHide()
+    }
+
+    private func updateProgress(time: CMTime) {
+        guard isCurrentItemVideo, let item = player?.currentItem else { return }
+        let totalRaw = item.duration.seconds
+        let total = (totalRaw.isFinite && totalRaw > 0) ? totalRaw : 0
+        var current = time.seconds
+        if !current.isFinite || current < 0 { current = 0 }
+        if total > 0 { current = min(current, total) }
+        if !isScrubbing {
+            progressSlider.value = total > 0 ? Float(current / total) : 0
+            positionLabel.text = formatTime(current)
+        }
+        durationLabel.text = total > 0 ? formatTime(total) : "--:--"
+    }
+
+    private func formatTime(_ seconds: Double) -> String {
+        guard seconds.isFinite && seconds >= 0 else { return "00:00" }
+        let total = Int(seconds.rounded())
+        if total >= 3600 {
+            return String(format: "%d:%02d:%02d", total / 3600, (total % 3600) / 60, total % 60)
+        }
+        return String(format: "%02d:%02d", total / 60, total % 60)
+    }
+
     // MARK: - Media display
 
     private func showItem(at index: Int) {
@@ -406,25 +958,26 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
 
         loadToken += 1
         let token = loadToken
-        zoomScale = 1
+        resetZoom()
         stageView.transform = .identity
-        imageView.transform = .identity
         imageView.image = nil
         imageView.isHidden = true
 
-        itemObservation = nil
+        releasePlayer()
         streamingRemote = false
         resourceLoader?.cancelAll()
         resourceLoader = nil
         hideLoadingOverlay()
-        player?.pause()
-        playerLayer?.removeFromSuperlayer()
-        playerLayer = nil
-        player = nil
-        playerContainer.isHidden = true
-        speedButton.isHidden = item.kind != .video
 
+        bottomPanel.isHidden = item.kind != .video
+        progressSlider.value = 0
+        positionLabel.text = "00:00"
+        durationLabel.text = "--:--"
+        titleLabel.text = "\(item.name) · \(index + 1)/\(items.count)"
+        updateTransportButtons()
         updateSlideshowButton()
+        updatePlayPauseIcon()
+        setControlsVisible(true, animated: false)
 
         if item.kind == .image {
             imageView.isHidden = false
@@ -496,12 +1049,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     private func downloadAndPlayCurrentItem(token: Int) {
         guard let item = currentMediaItem else { return }
         streamingRemote = false
-        itemObservation = nil
-        player?.pause()
-        playerLayer?.removeFromSuperlayer()
-        playerLayer = nil
-        player = nil
-        playerContainer.isHidden = true
+        releasePlayer()
         resourceLoader?.cancelAll()
         resourceLoader = nil
         downloadAndPlay(item, token: token)
@@ -568,12 +1116,50 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         newPlayer.automaticallyWaitsToMinimizeStalling = true
         playerContainer.isHidden = false
         let layer = AVPlayerLayer(player: newPlayer)
-        layer.videoGravity = .resizeAspect
+        layer.videoGravity = videoFillMode ? .resizeAspectFill : .resizeAspect
         layer.frame = playerContainer.bounds
         playerContainer.layer.addSublayer(layer)
         playerLayer = layer
         player = newPlayer
-        updateSpeedButtonTitle()
+
+        updatePlayPauseIcon()
+        updateFunctionButtons()
+        updateProgress(time: .zero)
+
+        timeObserver = newPlayer.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 0.25, preferredTimescale: 600),
+            queue: .main) { [weak self] time in
+                self?.updateProgress(time: time)
+        }
+        timeControlObservation = newPlayer.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
+            DispatchQueue.main.async {
+                self?.handleTimeControlChange()
+            }
+        }
+        durationObservation = playerItem.observe(\.duration, options: [.new]) { [weak self] _, _ in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.updateProgress(time: self.player?.currentTime() ?? .zero)
+            }
+        }
+        endObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime, object: playerItem, queue: .main) { [weak self] _ in
+                guard let self = self, let player = self.player else { return }
+                if self.videoRepeat {
+                    player.seek(to: .zero)
+                    if self.playbackSpeed == 1.0 {
+                        player.play()
+                    } else {
+                        player.playImmediately(atRate: self.playbackSpeed)
+                    }
+                    self.updatePlayPauseIcon()
+                    if self.controlsVisible { self.scheduleAutoHide() }
+                } else {
+                    self.updatePlayPauseIcon()
+                    self.setControlsVisible(true, animated: true)
+                }
+        }
+
         if playbackSpeed == 1.0 {
             newPlayer.play()
         } else {
@@ -581,17 +1167,34 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         }
     }
 
-    private func cleanup() {
-        stopSlideshow()
+    private func releasePlayer() {
+        cancelAutoHide()
+        if let observer = timeObserver, let player = player {
+            player.removeTimeObserver(observer)
+        }
+        timeObserver = nil
+        timeControlObservation = nil
+        durationObservation = nil
         itemObservation = nil
-        streamingRemote = false
-        resourceLoader?.cancelAll()
-        resourceLoader = nil
-        currentMediaItem = nil
+        if let end = endObserver {
+            NotificationCenter.default.removeObserver(end)
+            endObserver = nil
+        }
+        isScrubbing = false
         player?.pause()
         player = nil
         playerLayer?.removeFromSuperlayer()
         playerLayer = nil
+        playerContainer.isHidden = true
+    }
+
+    private func cleanup() {
+        stopSlideshow()
+        releasePlayer()
+        streamingRemote = false
+        resourceLoader?.cancelAll()
+        resourceLoader = nil
+        currentMediaItem = nil
         hideLoadingOverlay()
     }
 
@@ -638,21 +1241,11 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     @objc private func speedTapped() {
         speedIndex = (speedIndex + 1) % speeds.count
         playbackSpeed = speeds[speedIndex]
-        updateSpeedButtonTitle()
+        updateFunctionButtons()
         if let player = player, player.timeControlStatus == .playing {
             player.rate = playbackSpeed
         }
-    }
-
-    private func updateSpeedButtonTitle() {
-        let value = playbackSpeed
-        let text: String
-        if value == floor(value) {
-            text = "\(Int(value))x"
-        } else {
-            text = "\(value)x"
-        }
-        speedButton.setTitle(text, for: .normal)
+        scheduleAutoHide()
     }
 
     // MARK: - Slideshow

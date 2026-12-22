@@ -84,7 +84,7 @@ CxMediaPlayer-iOS/
 │  ├─ WebDAVAccountsViewController.swift // 已保存的 WebDAV 账户
 │  ├─ WebDAVResourceLoader.swift         // AVAssetResourceLoader 边下边播（鉴权/Range/自签证书）
 │  ├─ VideoLoader.swift                  // 远程视频下载缓存与进度回调（流式播放失败时兜底）
-│  ├─ MediaPlayerViewController.swift    // 上下滑播放器、缩放、亮度音量、幻灯片（左右换图）
+│  ├─ MediaPlayerViewController.swift    // 上下滑播放器、双指缩放与放大拖动、自动隐藏控制菜单、亮度音量、幻灯片（左右换图）
 │  ├─ SlideshowOptionsViewController.swift
 │  └─ Info.plist
 ├─ .github/workflows/build-ipa.yml
