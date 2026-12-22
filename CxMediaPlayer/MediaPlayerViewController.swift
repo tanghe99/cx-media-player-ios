@@ -21,13 +21,18 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     private var playerLayer: AVPlayerLayer?
     private var player: AVPlayer?
 
-    // MARK: Controls overlay
+    // MARK: Controls overlay（布局参考安卓版：顶部返回/标题/更多，右侧锁定/收起，底部进度+两排功能键）
     private let controlsContainer = UIView()
-    private let titlePill = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
+    private let topBar = UIView()
+    private let topGradient = CAGradientLayer()
+    private let bottomGradient = CAGradientLayer()
     private let titleLabel = UILabel()
     private let backButton = UIButton(type: .system)
-    private let slideshowButton = UIButton(type: .system)
-    private let bottomPanel = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
+    private let moreButton = UIButton(type: .system)
+    private let sideStack = UIStackView()
+    private let lockButton = UIButton(type: .system)
+    private let collapseButton = UIButton(type: .system)
+    private let bottomPanel = UIView()
     private let positionLabel = UILabel()
     private let durationLabel = UILabel()
     private let progressSlider = UISlider()
@@ -38,8 +43,12 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     private let nextButton = UIButton(type: .system)
     private let speedButton = UIButton(type: .system)
     private let repeatButton = UIButton(type: .system)
+    private let shuffleButton = UIButton(type: .system)
     private let fitButton = UIButton(type: .system)
     private let rotateButton = UIButton(type: .system)
+    private var isScreenLocked = false
+    private var isPanelCollapsed = false
+    private var videoShuffle = false
 
     // MARK: Loading
     private let loadingView = UIView()
@@ -131,6 +140,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         loadSlideshowPrefs()
         videoRepeat = UserDefaults.standard.bool(forKey: "video_repeat")
         videoFillMode = UserDefaults.standard.bool(forKey: "video_fill_mode")
+        videoShuffle = UserDefaults.standard.bool(forKey: "video_shuffle")
         updateFunctionButtons()
         if !items.isEmpty {
             showItem(at: currentIndex)
@@ -161,6 +171,8 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         playerLayer?.frame = playerContainer.bounds
+        topGradient.frame = topBar.bounds
+        bottomGradient.frame = bottomPanel.bounds
     }
 
     // MARK: - Views
@@ -212,85 +224,110 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             controlsContainer.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
 
-        // 顶部：返回 / 标题 / 幻灯片，尽量贴近屏幕顶端
-        styleGlassCircleButton(backButton, symbol: "chevron.left")
-        backButton.addTarget(self, action: #selector(goBack), for: .touchUpInside)
-        styleGlassCircleButton(slideshowButton, symbol: "play.rectangle")
-        slideshowButton.addTarget(self, action: #selector(slideshowTapped), for: .touchUpInside)
+        // MARK: 顶部栏：返回 / 标题 / 更多（渐变底）
+        topBar.translatesAutoresizingMaskIntoConstraints = false
+        controlsContainer.addSubview(topBar)
+        topGradient.colors = [UIColor(white: 0, alpha: 0.62).cgColor, UIColor(white: 0, alpha: 0).cgColor]
+        topGradient.startPoint = CGPoint(x: 0.5, y: 0)
+        topGradient.endPoint = CGPoint(x: 0.5, y: 1)
+        topBar.layer.insertSublayer(topGradient, at: 0)
 
-        titlePill.layer.cornerRadius = 16
-        titlePill.clipsToBounds = true
-        titlePill.layer.borderWidth = 0.8
-        titlePill.layer.borderColor = UIColor(white: 1, alpha: 0.16).cgColor
-        titlePill.translatesAutoresizingMaskIntoConstraints = false
+        styleBarButton(backButton, symbol: "chevron.left", pointSize: 19)
+        backButton.addTarget(self, action: #selector(goBack), for: .touchUpInside)
+        styleBarButton(moreButton, symbol: "ellipsis", pointSize: 18)
+        moreButton.addTarget(self, action: #selector(moreTapped), for: .touchUpInside)
 
         titleLabel.textColor = .white
-        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
-        titleLabel.textAlignment = .center
-        titleLabel.lineBreakMode = .byTruncatingMiddle
+        titleLabel.font = .systemFont(ofSize: 16, weight: .semibold)
+        titleLabel.textAlignment = .left
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.layer.shadowColor = UIColor.black.cgColor
+        titleLabel.layer.shadowOpacity = 0.45
+        titleLabel.layer.shadowRadius = 3
+        titleLabel.layer.shadowOffset = CGSize(width: 0, height: 1)
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titlePill.contentView.addSubview(titleLabel)
 
-        controlsContainer.addSubview(backButton)
-        controlsContainer.addSubview(slideshowButton)
-        controlsContainer.addSubview(titlePill)
+        topBar.addSubview(backButton)
+        topBar.addSubview(titleLabel)
+        topBar.addSubview(moreButton)
 
-        // 底部：进度 + 传输控制 + 功能按钮
-        bottomPanel.layer.cornerRadius = 26
-        bottomPanel.clipsToBounds = true
-        bottomPanel.layer.borderWidth = 0.8
-        bottomPanel.layer.borderColor = UIColor(white: 1, alpha: 0.16).cgColor
+        // MARK: 右侧悬浮：锁定 / 收起
+        styleGlassCircleButton(lockButton, symbol: "lock.open")
+        lockButton.addTarget(self, action: #selector(lockTapped), for: .touchUpInside)
+        styleGlassCircleButton(collapseButton, symbol: "chevron.down")
+        collapseButton.addTarget(self, action: #selector(collapseTapped), for: .touchUpInside)
+        sideStack.axis = .vertical
+        sideStack.alignment = .center
+        sideStack.spacing = 12
+        sideStack.translatesAutoresizingMaskIntoConstraints = false
+        sideStack.addArrangedSubview(lockButton)
+        sideStack.addArrangedSubview(collapseButton)
+        controlsContainer.addSubview(sideStack)
+
+        // MARK: 底部面板：全宽渐变（进度 + 功能行 + 传输行）
+        bottomPanel.backgroundColor = .clear
         bottomPanel.translatesAutoresizingMaskIntoConstraints = false
         controlsContainer.addSubview(bottomPanel)
+        bottomGradient.colors = [
+            UIColor(white: 0, alpha: 0).cgColor,
+            UIColor(white: 0, alpha: 0.55).cgColor,
+            UIColor(white: 0, alpha: 0.82).cgColor
+        ]
+        bottomGradient.locations = [0, 0.35, 1]
+        bottomGradient.startPoint = CGPoint(x: 0.5, y: 0)
+        bottomGradient.endPoint = CGPoint(x: 0.5, y: 1)
+        bottomPanel.layer.insertSublayer(bottomGradient, at: 0)
 
         positionLabel.text = "00:00"
         durationLabel.text = "--:--"
         for label in [positionLabel, durationLabel] {
-            label.textColor = UIColor(white: 1, alpha: 0.85)
-            label.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+            label.textColor = .white
+            label.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
             label.translatesAutoresizingMaskIntoConstraints = false
-            label.widthAnchor.constraint(equalToConstant: 48).isActive = true
+            label.widthAnchor.constraint(equalToConstant: 42).isActive = true
         }
         positionLabel.textAlignment = .left
         durationLabel.textAlignment = .right
 
-        progressSlider.minimumTrackTintColor = .white
-        progressSlider.maximumTrackTintColor = UIColor(white: 1, alpha: 0.25)
-        progressSlider.setThumbImage(MediaPlayerViewController.circleImage(diameter: 15), for: .normal)
+        progressSlider.minimumTrackTintColor = accentColor
+        progressSlider.maximumTrackTintColor = UIColor(white: 1, alpha: 0.32)
+        progressSlider.setThumbImage(MediaPlayerViewController.circleImage(diameter: 14, color: accentColor), for: .normal)
         progressSlider.translatesAutoresizingMaskIntoConstraints = false
         progressSlider.addTarget(self, action: #selector(sliderTouchDown), for: .touchDown)
         progressSlider.addTarget(self, action: #selector(sliderValueChanged(_:)), for: .valueChanged)
         progressSlider.addTarget(self, action: #selector(sliderTouchUp),
                                 for: [.touchUpInside, .touchUpOutside, .touchCancel])
 
-        stylePanelButton(prevButton, symbol: "backward.end.fill", size: 40)
-        prevButton.addTarget(self, action: #selector(prevTapped), for: .touchUpInside)
-        stylePanelButton(rewindButton, symbol: "gobackward.10", size: 40)
+        // 第一排功能键：随机 / 快退 / 倍速 / 快进 / 循环
+        stylePanelButton(shuffleButton, symbol: "shuffle", pointSize: 19)
+        shuffleButton.addTarget(self, action: #selector(shuffleTapped), for: .touchUpInside)
+        stylePanelButton(rewindButton, symbol: "backward.fill", pointSize: 19)
         rewindButton.addTarget(self, action: #selector(rewindTapped), for: .touchUpInside)
-        stylePanelButton(forwardButton, symbol: "goforward.10", size: 40)
+        speedButton.setTitle("1X", for: .normal)
+        speedButton.setTitleColor(.white, for: .normal)
+        speedButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .bold)
+        speedButton.addTarget(self, action: #selector(speedTapped), for: .touchUpInside)
+        stylePanelButton(speedButton, symbol: nil, pointSize: 15)
+        stylePanelButton(forwardButton, symbol: "forward.fill", pointSize: 19)
         forwardButton.addTarget(self, action: #selector(forwardTapped), for: .touchUpInside)
-        stylePanelButton(nextButton, symbol: "forward.end.fill", size: 40)
-        nextButton.addTarget(self, action: #selector(nextTapped), for: .touchUpInside)
+        stylePanelButton(repeatButton, symbol: "repeat", pointSize: 19)
+        repeatButton.addTarget(self, action: #selector(repeatTapped), for: .touchUpInside)
 
+        // 第二排传输键：适应屏幕 / 上一个 / 播放暂停 / 下一个 / 旋转
+        stylePanelButton(fitButton, symbol: "aspectratio", pointSize: 19)
+        fitButton.addTarget(self, action: #selector(fitTapped), for: .touchUpInside)
+        stylePanelButton(prevButton, symbol: "backward.end.fill", pointSize: 21)
+        prevButton.addTarget(self, action: #selector(prevTapped), for: .touchUpInside)
         playPauseButton.backgroundColor = .white
         playPauseButton.tintColor = .black
-        playPauseButton.layer.cornerRadius = 24
+        playPauseButton.layer.cornerRadius = 28
         playPauseButton.translatesAutoresizingMaskIntoConstraints = false
-        playPauseButton.widthAnchor.constraint(equalToConstant: 48).isActive = true
-        playPauseButton.heightAnchor.constraint(equalToConstant: 48).isActive = true
+        playPauseButton.widthAnchor.constraint(equalToConstant: 56).isActive = true
+        playPauseButton.heightAnchor.constraint(equalToConstant: 56).isActive = true
         playPauseButton.addTarget(self, action: #selector(playPauseTapped), for: .touchUpInside)
-
-        speedButton.setTitle("1x", for: .normal)
-        speedButton.setTitleColor(.white, for: .normal)
-        speedButton.titleLabel?.font = .systemFont(ofSize: 13, weight: .semibold)
-        speedButton.addTarget(self, action: #selector(speedTapped), for: .touchUpInside)
-        stylePanelButton(speedButton, symbol: nil, size: 38)
-
-        stylePanelButton(repeatButton, symbol: "repeat", size: 38)
-        repeatButton.addTarget(self, action: #selector(repeatTapped), for: .touchUpInside)
-        stylePanelButton(fitButton, symbol: "aspectratio", size: 38)
-        fitButton.addTarget(self, action: #selector(fitTapped), for: .touchUpInside)
-        stylePanelButton(rotateButton, symbol: "rotate.right", size: 38)
+        stylePanelButton(nextButton, symbol: "forward.end.fill", pointSize: 21)
+        nextButton.addTarget(self, action: #selector(nextTapped), for: .touchUpInside)
+        stylePanelButton(rotateButton, symbol: "rotate.right", pointSize: 19)
         rotateButton.addTarget(self, action: #selector(rotateTapped), for: .touchUpInside)
 
         let progressRow = UIStackView(arrangedSubviews: [positionLabel, progressSlider, durationLabel])
@@ -298,96 +335,85 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         progressRow.alignment = .center
         progressRow.spacing = 8
 
-        let transportRow = UIStackView(arrangedSubviews: [prevButton, rewindButton, playPauseButton, forwardButton, nextButton])
-        transportRow.axis = .horizontal
-        transportRow.alignment = .center
-        transportRow.distribution = .equalSpacing
-        transportRow.spacing = 6
-
-        let functionsRow = UIStackView(arrangedSubviews: [speedButton, repeatButton, fitButton, rotateButton])
+        let functionsRow = UIStackView(arrangedSubviews: [shuffleButton, rewindButton, speedButton, forwardButton, repeatButton])
         functionsRow.axis = .horizontal
         functionsRow.alignment = .center
         functionsRow.distribution = .equalSpacing
-        functionsRow.spacing = 12
+        functionsRow.spacing = 4
 
-        let panelStack = UIStackView(arrangedSubviews: [progressRow, transportRow, functionsRow])
+        let transportRow = UIStackView(arrangedSubviews: [fitButton, prevButton, playPauseButton, nextButton, rotateButton])
+        transportRow.axis = .horizontal
+        transportRow.alignment = .center
+        transportRow.distribution = .equalSpacing
+        transportRow.spacing = 4
+
+        let panelStack = UIStackView(arrangedSubviews: [progressRow, functionsRow, transportRow])
         panelStack.axis = .vertical
         panelStack.alignment = .fill
-        panelStack.spacing = 10
-        panelStack.isLayoutMarginsRelativeArrangement = true
-        panelStack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14)
+        panelStack.spacing = 14
         panelStack.translatesAutoresizingMaskIntoConstraints = false
-        bottomPanel.contentView.addSubview(panelStack)
+        bottomPanel.addSubview(panelStack)
 
         NSLayoutConstraint.activate([
-            backButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 12),
-            backButton.topAnchor.constraint(equalTo: controlsContainer.topAnchor, constant: 4),
+            topBar.leadingAnchor.constraint(equalTo: controlsContainer.leadingAnchor),
+            topBar.trailingAnchor.constraint(equalTo: controlsContainer.trailingAnchor),
+            topBar.topAnchor.constraint(equalTo: controlsContainer.topAnchor),
+            topBar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 48),
+
+            backButton.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: 6),
+            backButton.bottomAnchor.constraint(equalTo: topBar.bottomAnchor, constant: -2),
             backButton.widthAnchor.constraint(equalToConstant: 44),
             backButton.heightAnchor.constraint(equalToConstant: 44),
 
-            slideshowButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -12),
-            slideshowButton.topAnchor.constraint(equalTo: controlsContainer.topAnchor, constant: 4),
-            slideshowButton.widthAnchor.constraint(equalToConstant: 44),
-            slideshowButton.heightAnchor.constraint(equalToConstant: 44),
+            moreButton.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -6),
+            moreButton.bottomAnchor.constraint(equalTo: topBar.bottomAnchor, constant: -2),
+            moreButton.widthAnchor.constraint(equalToConstant: 44),
+            moreButton.heightAnchor.constraint(equalToConstant: 44),
 
-            titleLabel.leadingAnchor.constraint(equalTo: titlePill.contentView.leadingAnchor, constant: 12),
-            titleLabel.trailingAnchor.constraint(equalTo: titlePill.contentView.trailingAnchor, constant: -12),
-            titleLabel.topAnchor.constraint(equalTo: titlePill.contentView.topAnchor),
-            titleLabel.bottomAnchor.constraint(equalTo: titlePill.contentView.bottomAnchor),
+            titleLabel.leadingAnchor.constraint(equalTo: backButton.trailingAnchor, constant: 4),
+            titleLabel.trailingAnchor.constraint(equalTo: moreButton.leadingAnchor, constant: -8),
+            titleLabel.centerYAnchor.constraint(equalTo: backButton.centerYAnchor),
 
-            titlePill.centerXAnchor.constraint(equalTo: controlsContainer.centerXAnchor),
-            titlePill.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 4),
-            titlePill.heightAnchor.constraint(equalToConstant: 32),
-            titlePill.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: 8),
-            titlePill.trailingAnchor.constraint(lessThanOrEqualTo: slideshowButton.leadingAnchor, constant: -8),
+            sideStack.trailingAnchor.constraint(equalTo: controlsContainer.trailingAnchor, constant: -12),
+            sideStack.bottomAnchor.constraint(equalTo: bottomPanel.topAnchor, constant: -8),
+            lockButton.widthAnchor.constraint(equalToConstant: 44),
+            lockButton.heightAnchor.constraint(equalToConstant: 44),
+            collapseButton.widthAnchor.constraint(equalToConstant: 44),
+            collapseButton.heightAnchor.constraint(equalToConstant: 44),
 
-            panelStack.leadingAnchor.constraint(equalTo: bottomPanel.contentView.leadingAnchor),
-            panelStack.trailingAnchor.constraint(equalTo: bottomPanel.contentView.trailingAnchor),
-            panelStack.topAnchor.constraint(equalTo: bottomPanel.contentView.topAnchor),
-            panelStack.bottomAnchor.constraint(equalTo: bottomPanel.contentView.bottomAnchor),
+            bottomPanel.leadingAnchor.constraint(equalTo: controlsContainer.leadingAnchor),
+            bottomPanel.trailingAnchor.constraint(equalTo: controlsContainer.trailingAnchor),
+            bottomPanel.bottomAnchor.constraint(equalTo: controlsContainer.bottomAnchor),
 
-            bottomPanel.leadingAnchor.constraint(equalTo: controlsContainer.leadingAnchor, constant: 12),
-            bottomPanel.trailingAnchor.constraint(equalTo: controlsContainer.trailingAnchor, constant: -12),
-            bottomPanel.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -10)
+            panelStack.leadingAnchor.constraint(equalTo: bottomPanel.leadingAnchor, constant: 16),
+            panelStack.trailingAnchor.constraint(equalTo: bottomPanel.trailingAnchor, constant: -16),
+            panelStack.topAnchor.constraint(equalTo: bottomPanel.topAnchor, constant: 16),
+            panelStack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -6)
         ])
         updateSlideshowButton()
     }
 
-    private func setupLoadingView() {
-        loadingView.backgroundColor = UIColor(white: 0.06, alpha: 0.82)
-        loadingView.layer.cornerRadius = 18
-        loadingView.layer.borderWidth = 0.8
-        loadingView.layer.borderColor = UIColor(white: 1, alpha: 0.14).cgColor
-        loadingView.isHidden = true
-        loadingView.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(loadingView)
+    private func styleBarButton(_ button: UIButton, symbol: String, pointSize: CGFloat) {
+        let config = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .semibold)
+        button.setImage(UIImage(systemName: symbol, withConfiguration: config), for: .normal)
+        button.tintColor = .white
+        button.layer.shadowColor = UIColor.black.cgColor
+        button.layer.shadowOpacity = 0.45
+        button.layer.shadowRadius = 3
+        button.layer.shadowOffset = CGSize(width: 0, height: 1)
+        button.translatesAutoresizingMaskIntoConstraints = false
+    }
 
-        loadingSpinner.color = .white
-        loadingSpinner.hidesWhenStopped = true
-        loadingSpinner.translatesAutoresizingMaskIntoConstraints = false
-        loadingView.addSubview(loadingSpinner)
-
-        loadingLabel.textColor = .white
-        loadingLabel.font = .systemFont(ofSize: 14, weight: .medium)
-        loadingLabel.numberOfLines = 0
-        loadingLabel.textAlignment = .center
-        loadingLabel.translatesAutoresizingMaskIntoConstraints = false
-        loadingView.addSubview(loadingLabel)
-
-        NSLayoutConstraint.activate([
-            loadingView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            loadingView.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            loadingView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 24),
-            loadingView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -24),
-
-            loadingSpinner.topAnchor.constraint(equalTo: loadingView.topAnchor, constant: 18),
-            loadingSpinner.centerXAnchor.constraint(equalTo: loadingView.centerXAnchor),
-
-            loadingLabel.topAnchor.constraint(equalTo: loadingSpinner.bottomAnchor, constant: 10),
-            loadingLabel.leadingAnchor.constraint(equalTo: loadingView.leadingAnchor, constant: 18),
-            loadingLabel.trailingAnchor.constraint(equalTo: loadingView.trailingAnchor, constant: -18),
-            loadingLabel.bottomAnchor.constraint(equalTo: loadingView.bottomAnchor, constant: -16)
-        ])
+    private func stylePanelButton(_ button: UIButton, symbol: String?, pointSize: CGFloat) {
+        if let symbol = symbol {
+            let config = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .semibold)
+            button.setImage(UIImage(systemName: symbol, withConfiguration: config), for: .normal)
+        }
+        button.tintColor = .white
+        button.backgroundColor = .clear
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.widthAnchor.constraint(equalToConstant: 42).isActive = true
+        button.heightAnchor.constraint(equalToConstant: 42).isActive = true
     }
 
     private func styleGlassCircleButton(_ button: UIButton, symbol: String) {
@@ -417,29 +443,14 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         button.translatesAutoresizingMaskIntoConstraints = false
     }
 
-    private func stylePanelButton(_ button: UIButton, symbol: String?, size: CGFloat) {
-        if let symbol = symbol {
-            let config = UIImage.SymbolConfiguration(pointSize: size >= 48 ? 20 : 16, weight: .semibold)
-            button.setImage(UIImage(systemName: symbol, withConfiguration: config), for: .normal)
-        }
-        button.tintColor = .white
-        button.backgroundColor = UIColor(white: 1, alpha: 0.10)
-        button.layer.cornerRadius = size / 2
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.widthAnchor.constraint(equalToConstant: size).isActive = true
-        button.heightAnchor.constraint(equalToConstant: size).isActive = true
-    }
-
-    private static func circleImage(diameter: CGFloat) -> UIImage {
+    private static func circleImage(diameter: CGFloat, color: UIColor) -> UIImage {
         let size = CGSize(width: diameter, height: diameter)
         let renderer = UIGraphicsImageRenderer(size: size)
         let image = renderer.image { ctx in
             ctx.cgContext.setFillColor(UIColor.white.cgColor)
-            ctx.cgContext.fillEllipse(in: CGRect(origin: .zero, size: size).insetBy(dx: 1, dy: 1))
-            ctx.cgContext.setFillColor(UIColor(white: 0, alpha: 0.18).cgColor)
-            ctx.cgContext.fillEllipse(in: CGRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5))
-            ctx.cgContext.setFillColor(UIColor.white.cgColor)
-            ctx.cgContext.fillEllipse(in: CGRect(origin: .zero, size: size).insetBy(dx: 2.5, dy: 2.5))
+            ctx.cgContext.fillEllipse(in: CGRect(origin: .zero, size: size))
+            ctx.cgContext.setFillColor(color.cgColor)
+            ctx.cgContext.fillEllipse(in: CGRect(origin: .zero, size: size).insetBy(dx: 2, dy: 2))
         }
         return image.withRenderingMode(.alwaysOriginal)
     }
@@ -473,8 +484,8 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     private func touchHitsControl(_ touch: UITouch) -> Bool {
         guard let touched = touch.view else { return false }
         if touched is UIControl { return true }
-        if isDescendant(touched, of: bottomPanel) || isDescendant(touched, of: titlePill) { return true }
-        if isDescendant(touched, of: backButton) || isDescendant(touched, of: slideshowButton) { return true }
+        if isDescendant(touched, of: bottomPanel) || isDescendant(touched, of: topBar) { return true }
+        if isDescendant(touched, of: sideStack) { return true }
         // 向上查找是否为某个 UIControl 的子视图（如按钮里的毛玻璃）
         var current: UIView? = touched
         while let v = current {
@@ -491,6 +502,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if isScreenLocked { return false }
         if gestureRecognizer is UIPanGestureRecognizer {
             if items.indices.contains(currentIndex), items[currentIndex].kind == .image, zoomScale > 1.01 {
                 return true
@@ -505,6 +517,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     }
 
     @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
+        if isScreenLocked { return }
         if controlsVisible {
             setControlsVisible(false, animated: true)
         } else {
@@ -728,6 +741,8 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         let apply = {
             self.controlsContainer.alpha = visible ? 1 : 0
             self.bottomPanel.transform = visible ? .identity : CGAffineTransform(translationX: 0, y: 14)
+            self.topBar.transform = visible ? .identity : CGAffineTransform(translationX: 0, y: -10)
+            self.sideStack.alpha = visible ? 1 : 0
         }
         let complete: (Bool) -> Void = { _ in
             if !visible {
@@ -805,13 +820,14 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
                                    withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)),
                             for: .normal)
         fitButton.tintColor = videoFillMode ? accentColor : .white
+        shuffleButton.tintColor = videoShuffle ? accentColor : .white
     }
 
     private func speedText(_ value: Float) -> String {
         if value == floor(value) {
-            return "\(Int(value))x"
+            return "\(Int(value))X"
         }
-        return String(format: "%.2gx", value)
+        return String(format: "%.2gX", value)
     }
 
     // MARK: - Playback controls
@@ -969,11 +985,16 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         resourceLoader = nil
         hideLoadingOverlay()
 
-        bottomPanel.isHidden = item.kind != .video
+        isPanelCollapsed = false
+        collapseButton.setImage(UIImage(systemName: "chevron.down",
+                                        withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)),
+                                for: .normal)
+        refreshPanelVisibility()
         progressSlider.value = 0
         positionLabel.text = "00:00"
         durationLabel.text = "--:--"
-        titleLabel.text = "\(item.name) · \(index + 1)/\(items.count)"
+        titleLabel.text = item.name
+        titleLabel.accessibilityLabel = "第 \(index + 1) 个，共 \(items.count) 个"
         updateTransportButtons()
         updateSlideshowButton()
         updatePlayPauseIcon()
@@ -1154,6 +1175,15 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
                     }
                     self.updatePlayPauseIcon()
                     if self.controlsVisible { self.scheduleAutoHide() }
+                } else if self.videoShuffle, self.items.count > 1 {
+                    let candidates = self.items.indices.filter { $0 != self.currentIndex }
+                    if let target = candidates.randomElement() {
+                        let direction: CGFloat = target > self.currentIndex ? -1 : 1
+                        self.switchTo(target, direction: direction)
+                    } else {
+                        self.updatePlayPauseIcon()
+                        self.setControlsVisible(true, animated: true)
+                    }
                 } else {
                     self.updatePlayPauseIcon()
                     self.setControlsVisible(true, animated: true)
@@ -1323,9 +1353,80 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     }
 
     private func updateSlideshowButton() {
-        slideshowButton.tintColor = slideshowActive
+        moreButton.tintColor = slideshowActive
             ? UIColor(red: 1.0, green: 0.76, blue: 0.03, alpha: 1.0)
             : .white
+    }
+
+    // MARK: - 顶部更多菜单 / 锁定 / 收起 / 随机
+
+    @objc private func moreTapped() {
+        cancelAutoHide()
+        let sheet = UIAlertController(title: "更多", message: nil, preferredStyle: .actionSheet)
+        if isCurrentItemVideo {
+            sheet.addAction(UIAlertAction(title: videoShuffle ? "关闭随机播放" : "随机播放", style: .default) { [weak self] _ in
+                self?.shuffleTapped()
+            })
+        }
+        sheet.addAction(UIAlertAction(title: slideshowActive ? "停止幻灯片播放" : "幻灯片播放", style: .default) { [weak self] _ in
+            self?.slideshowTapped()
+        })
+        sheet.addAction(UIAlertAction(title: "幻灯片设置…", style: .default) { [weak self] _ in
+            self?.presentSlideshowOptions()
+        })
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel) { [weak self] _ in
+            self?.scheduleAutoHide()
+        })
+        if let popover = sheet.popoverPresentationController {
+            popover.sourceView = moreButton
+            popover.sourceRect = moreButton.bounds
+        }
+        present(sheet, animated: true)
+    }
+
+    @objc private func lockTapped() {
+        isScreenLocked.toggle()
+        let config = UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)
+        lockButton.setImage(UIImage(systemName: isScreenLocked ? "lock.fill" : "lock.open", withConfiguration: config), for: .normal)
+        lockButton.tintColor = isScreenLocked ? accentColor : .white
+        refreshPanelVisibility()
+        if isScreenLocked {
+            cancelAutoHide()
+        } else {
+            setControlsVisible(true, animated: true)
+        }
+    }
+
+    @objc private func collapseTapped() {
+        guard !isScreenLocked else { return }
+        isPanelCollapsed.toggle()
+        let symbol = isPanelCollapsed ? "chevron.up" : "chevron.down"
+        collapseButton.setImage(UIImage(systemName: symbol,
+                                        withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)),
+                                for: .normal)
+        UIView.animate(withDuration: 0.2, animations: {
+            self.bottomPanel.alpha = self.isPanelCollapsed ? 0 : 1
+        }, completion: { _ in
+            self.refreshPanelVisibility()
+            if !self.isPanelCollapsed && !self.isScreenLocked {
+                self.scheduleAutoHide()
+            }
+        })
+    }
+
+    @objc private func shuffleTapped() {
+        videoShuffle.toggle()
+        UserDefaults.standard.set(videoShuffle, forKey: "video_shuffle")
+        updateFunctionButtons()
+        scheduleAutoHide()
+    }
+
+    private func refreshPanelVisibility() {
+        let showPanel = isCurrentItemVideo && !isScreenLocked && !isPanelCollapsed
+        bottomPanel.isHidden = !showPanel
+        bottomPanel.alpha = isPanelCollapsed ? 0 : 1
+        topBar.isHidden = isScreenLocked
+        collapseButton.isHidden = isScreenLocked
     }
 
     private func advanceSlideshow() {
