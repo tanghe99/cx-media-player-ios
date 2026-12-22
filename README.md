@@ -1,1 +1,87 @@
-# cx-media-player-ios
+# Cx Media Player（iOS / iPadOS）
+
+这是按 Android 改动版功能重写的原生 iOS 工程，使用 UIKit + AVFoundation，无第三方依赖、无 Storyboard。工程可以在 iPhone 和 iPad 上运行（`TARGETED_DEVICE_FAMILY = 1,2`，最低 iOS 14.0）。
+
+> 说明：APK 无法直接转换成 IPA，本工程是功能对应的 iOS 原生实现，不是原 APK 的二进制转换。
+
+## 已实现功能（与 Android 版对应）
+
+- 本地文件浏览：读取 App 的 Documents 目录，支持子目录、图片/视频/其他文件识别与排序。
+- 导入文件：右上角 `+` 调用系统文件选择器，可一次导入多张图片/多个视频（自动重名处理）；同时在 Info.plist 开启了 `UIFileSharingEnabled` 和 `LSSupportsOpeningDocumentsInPlace`，可通过“文件”App 或电脑直接放入 Documents。
+- WebDAV 浏览：右上角 `WebDAV` 输入地址/用户名/密码（自动记住），PROPFIND 列表、子目录浏览。
+- 图片 + 视频混合列表：点击任意图片或视频进入全屏播放器，列表按当前目录顺序播放，图片与视频可相互滑动切换。
+- 抖音式上下滑：
+  - 上滑下一条、下滑上一条，拖动时画面跟随手指移动；
+  - 松手按位移/速度判定切换，带回弹和进出场动画；
+  - 单视图实现，避免多播放器实例卡顿。
+- 图片交互：双指缩放（1x–3x，缩放时禁用翻页手势，缩放退出后恢复）。
+- 亮度/音量：屏幕上半区左右滑动调亮度，下半区左右滑动调音量（不再与上下翻页冲突）。
+- 视频播放：AVPlayer 硬解，支持 `.mp4/.mov/.m4v` 等，HEVC/H.265 由系统硬解（取决于设备是否支持）；视频右下角可切换 `1x / 1.5x / 2x`。
+- 图片覆盖层：全屏显示并自带左上角返回按钮；右上角为幻灯片按钮。
+- 幻灯片播放：
+  - 2s / 3s / 4s / 5s / 10s / 15s 间隔；
+  - 循环播放、随机播放；
+  - 只遍历图片项，混合目录中会自动跳过视频；
+  - 设置保存在 `UserDefaults`，key 与 Android 原版一致（`slideshow_interval` / `slideshow_repeat` / `slideshow_shuffle`）。
+- WebDAV 远程图片/视频直接流式加载（带 Basic Auth 头），无需先下载到本地。
+
+## 与 Android 版的差异 / iOS 限制
+
+- iOS 不允许像 Android 那样扫描整机存储，只能访问 App 沙盒（Documents）和用户通过文件选择器/“文件”App 授权的文件。
+- 未实现原版 Cx File Explorer 的压缩包、FTP/SMB、双栏管理等其他文件管理功能；本工程聚焦此前改动过的媒体浏览与播放链路。
+- 未实现“外挂字幕”等原播放器已有但本次未涉及的功能。
+
+## 在 Mac 上编译
+
+1. 用 Xcode 15 或更高版本打开 `CxMediaPlayer.xcodeproj`。
+2. 选中 `CxMediaPlayer` target → Signing & Capabilities，选择你的 Team 并修改 Bundle Identifier（默认 `com.alphainventor.cxmediaplayer`）。
+3. 连接 iPhone/iPad 运行，或选择 Archive 导出 IPA/TestFlight。
+
+命令行编译（模拟器验证）：
+
+```bash
+xcodebuild -project CxMediaPlayer.xcodeproj \
+  -scheme CxMediaPlayer \
+  -configuration Debug \
+  -sdk iphonesimulator \
+  -destination 'generic/platform=iOS Simulator' \
+  build
+```
+
+## 生成未签名 IPA（无需开发者账号）
+
+```bash
+xcodebuild -project CxMediaPlayer.xcodeproj \
+  -scheme CxMediaPlayer \
+  -configuration Release \
+  -sdk iphoneos \
+  -destination 'generic/platform=iOS' \
+  -archivePath build/CxMediaPlayer.xcarchive \
+  archive \
+  CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM=""
+
+mkdir -p build/Payload
+cp -R build/CxMediaPlayer.xcarchive/Products/Applications/CxMediaPlayer.app build/Payload/
+cd build && zip -qr CxMediaPlayer-unsigned.ipa Payload
+```
+
+未签名 IPA 可用 AltStore / Sideloadly / TrollStore（视 iOS 版本）等工具自签安装；上架或 TestFlight 需要 Apple 开发者账号签名。
+
+也可以直接把工程推到 GitHub，使用 `.github/workflows/build-ipa.yml` 在 macOS runner 上自动构建并下载 `CxMediaPlayer-unsigned-ipa` 工件。
+
+## 目录结构
+
+```
+CxMediaPlayer-iOS/
+├─ CxMediaPlayer.xcodeproj/
+├─ CxMediaPlayer/
+│  ├─ AppDelegate.swift
+│  ├─ MediaModels.swift                  // 媒体模型、类型判定、图片降采样加载
+│  ├─ WebDAVClient.swift                 // WebDAV PROPFIND / Basic Auth / XML 解析
+│  ├─ FileBrowserViewController.swift    // 本地与 WebDAV 文件列表、导入
+│  ├─ MediaPlayerViewController.swift    // 上下滑播放器、缩放、亮度音量、幻灯片
+│  ├─ SlideshowOptionsViewController.swift
+│  └─ Info.plist
+├─ .github/workflows/build-ipa.yml
+└─ README.md
+```
