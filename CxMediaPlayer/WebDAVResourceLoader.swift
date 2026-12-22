@@ -1,0 +1,333 @@
+import Foundation
+import AVFoundation
+
+/// 通过 AVAssetResourceLoader 实现 WebDAV 视频的边下边播。
+/// AVPlayer 自己无法携带 Basic 鉴权头，也不信任 NAS 常见的自签名 HTTPS 证书；
+/// 这里把视频地址换成自定义 scheme，由本类接管 AVPlayer 发出的字节区间请求，
+/// 使用放行自签证书的 URLSession 向真实地址请求对应 Range 并回填数据，首帧无需等待整段下载。
+final class WebDAVResourceLoader: NSObject, AVAssetResourceLoaderDelegate {
+
+    static let scheme = "cxstream"
+
+    let queue = DispatchQueue(label: "com.alphainventor.cxmediaplayer.avresource")
+    private let remoteURL: URL
+    private let headers: [String: String]
+    private var tasks: [ObjectIdentifier: StreamTask] = [:]
+
+    init(remoteURL: URL, headers: [String: String]) {
+        self.remoteURL = remoteURL
+        self.headers = headers
+        super.init()
+    }
+
+    /// 生成接管流式请求的 AVURLAsset 与对应的 loader（调用方需强引用 loader）。
+    static func makeAsset(remoteURL: URL, headers: [String: String]) -> (AVURLAsset, WebDAVResourceLoader)? {
+        guard var comps = URLComponents(url: remoteURL, resolvingAgainstBaseURL: false) else { return nil }
+        comps.scheme = scheme
+        guard let customURL = comps.url else { return nil }
+        let asset = AVURLAsset(url: customURL)
+        let loader = WebDAVResourceLoader(remoteURL: remoteURL, headers: headers)
+        asset.resourceLoader.setDelegate(loader, queue: loader.queue)
+        return (asset, loader)
+    }
+
+    func cancelAll() {
+        queue.async {
+            for task in self.tasks.values {
+                task.cancel()
+            }
+            self.tasks.removeAll()
+        }
+    }
+
+    func resourceLoader(_ resourceLoader: AVAssetResourceLoader,
+                        shouldWaitForLoadingOfRequestedResource loadingRequest: AVAssetResourceLoadingRequest) -> Bool {
+        let key = ObjectIdentifier(loadingRequest)
+        let task = StreamTask(loadingRequest: loadingRequest, remoteURL: remoteURL, headers: headers)
+        task.onFinish = { [weak self] in
+            self?.queue.async {
+                self?.tasks.removeValue(forKey: key)
+            }
+        }
+        tasks[key] = task
+        task.start()
+        return true
+    }
+
+    func resourceLoader(_ resourceLoader: AVAssetResourceLoader, didCancel loadingRequest: AVAssetResourceLoadingRequest) {
+        let key = ObjectIdentifier(loadingRequest)
+        if let task = tasks.removeValue(forKey: key) {
+            task.cancel()
+        }
+    }
+}
+
+private final class StreamTask: NSObject, URLSessionDataDelegate {
+    private let loadingRequest: AVAssetResourceLoadingRequest
+    private let remoteURL: URL
+    private let headers: [String: String]
+    var onFinish: (() -> Void)?
+
+    private let workQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "com.alphainventor.cxmediaplayer.streamtask"
+        queue.maxConcurrentOperationCount = 1
+        return queue
+    }()
+
+    private var session: URLSession?
+    private var task: URLSessionDataTask?
+    private var finished = false
+    private var notifiedFinish = false
+    private var isHeadOnly = false
+
+    private var requestedOffset: Int64 = 0
+    private var requestedLength: Int64 = 0
+    private var requestsToEnd = false
+
+    private var skipBytes: Int64 = 0
+    private var remainingBytes: Int64 = -1
+
+    init(loadingRequest: AVAssetResourceLoadingRequest, remoteURL: URL, headers: [String: String]) {
+        self.loadingRequest = loadingRequest
+        self.remoteURL = remoteURL
+        self.headers = headers
+        if let dataRequest = loadingRequest.dataRequest {
+            self.requestedOffset = dataRequest.requestedOffset
+            self.requestedLength = dataRequest.requestedLength
+            self.requestsToEnd = dataRequest.requestsAllDataToEndOfResource
+        } else {
+            self.isHeadOnly = true
+        }
+        super.init()
+    }
+
+    func start() {
+        workQueue.addOperation { [weak self] in
+            self?.beginRequest()
+        }
+    }
+
+    func cancel() {
+        workQueue.addOperation { [weak self] in
+            guard let self = self else { return }
+            self.finished = true
+            self.task?.cancel()
+            self.session?.invalidateAndCancel()
+            self.session = nil
+            self.notifyFinish()
+        }
+    }
+
+    private func beginRequest() {
+        guard !finished else { return }
+        var request = URLRequest(url: remoteURL)
+        request.httpMethod = isHeadOnly ? "HEAD" : "GET"
+        request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        request.timeoutInterval = 30
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        for (key, value) in headers {
+            request.setValue(value, forHTTPHeaderField: key)
+        }
+        if !isHeadOnly {
+            if requestsToEnd || requestedLength <= 0 || requestedLength > Int64.max - requestedOffset {
+                request.setValue("bytes=\(requestedOffset)-", forHTTPHeaderField: "Range")
+                remainingBytes = requestsToEnd ? -1 : requestedLength
+            } else {
+                let end = requestedOffset + requestedLength - 1
+                request.setValue("bytes=\(requestedOffset)-\(end)", forHTTPHeaderField: "Range")
+                remainingBytes = requestedLength
+            }
+        }
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 30
+        config.timeoutIntervalForResource = 3600
+        config.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        let session = URLSession(configuration: config, delegate: self, delegateQueue: workQueue)
+        self.session = session
+        let dataTask = session.dataTask(with: request)
+        self.task = dataTask
+        dataTask.resume()
+    }
+
+    // MARK: - URLSessionDataDelegate
+
+    func urlSession(_ session: URLSession,
+                    dataTask: URLSessionDataTask,
+                    didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        guard !finished else {
+            completionHandler(.cancel)
+            return
+        }
+        guard let http = response as? HTTPURLResponse else {
+            finishWithError("无效的服务器响应")
+            completionHandler(.cancel)
+            return
+        }
+        let status = http.statusCode
+        if status == 401 || status == 403 {
+            finishWithError("WebDAV 认证失败（HTTP \(status)）")
+            completionHandler(.cancel)
+            return
+        }
+        if status < 200 || status >= 300 {
+            finishWithError("服务器返回 HTTP \(status)")
+            completionHandler(.cancel)
+            return
+        }
+
+        var total: Int64 = 0
+        if let contentRange = http.value(forHTTPHeaderField: "Content-Range"),
+           let slash = contentRange.lastIndex(of: "/") {
+            let totalText = contentRange[contentRange.index(after: slash)...].trimmingCharacters(in: .whitespaces)
+            total = Int64(totalText) ?? 0
+        }
+        if total <= 0, status == 200,
+           let lengthText = http.value(forHTTPHeaderField: "Content-Length"),
+           let length = Int64(lengthText) {
+            total = length
+        }
+        if total <= 0 && http.expectedContentLength > 0 {
+            total = http.expectedContentLength
+        }
+
+        if let info = loadingRequest.contentInformationRequest {
+            info.contentType = StreamTask.mimeType(from: http, url: remoteURL)
+            info.isByteRangeAccessSupported = true
+            if total > 0 {
+                info.contentLength = total
+            }
+        }
+
+        if isHeadOnly {
+            finished = true
+            loadingRequest.finishLoading()
+            completionHandler(.cancel)
+            session.finishTasksAndInvalidate()
+            notifyFinish()
+            return
+        }
+        // 服务器忽略 Range 返回 200 时，需要丢弃 offset 之前的数据
+        if status == 200 && requestedOffset > 0 {
+            skipBytes = requestedOffset
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard !finished else { return }
+        var payload = data
+        if skipBytes > 0 {
+            if Int64(payload.count) <= skipBytes {
+                skipBytes -= Int64(payload.count)
+                return
+            }
+            payload = payload.subdata(in: Int(skipBytes)..<payload.count)
+            skipBytes = 0
+        }
+        if remainingBytes >= 0 {
+            if remainingBytes == 0 {
+                finishLoadingSuccess()
+                return
+            }
+            if Int64(payload.count) > remainingBytes {
+                payload = Data(payload.prefix(Int(remainingBytes)))
+            }
+            remainingBytes -= Int64(payload.count)
+        }
+        if !payload.isEmpty {
+            loadingRequest.dataRequest?.respond(with: payload)
+        }
+        if remainingBytes == 0 {
+            finishLoadingSuccess()
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        defer { session.finishTasksAndInvalidate() }
+        guard !finished else { return }
+        if let error = error {
+            let ns = error as NSError
+            if ns.code == NSURLErrorCancelled { return }
+            finishWithError(error.localizedDescription)
+        } else {
+            finished = true
+            loadingRequest.finishLoading()
+            notifyFinish()
+        }
+    }
+
+    func urlSession(_ session: URLSession,
+                    task: URLSessionTask,
+                    didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+           let trust = challenge.protectionSpace.serverTrust {
+            completionHandler(.useCredential, URLCredential(trust: trust))
+        } else {
+            completionHandler(.performDefaultHandling, nil)
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func finishLoadingSuccess() {
+        guard !finished else { return }
+        finished = true
+        loadingRequest.finishLoading()
+        task?.cancel()
+        session?.finishTasksAndInvalidate()
+        notifyFinish()
+    }
+
+    private func finishWithError(_ message: String) {
+        guard !finished else { return }
+        finished = true
+        let error = NSError(domain: "WebDAVStream", code: -1, userInfo: [NSLocalizedDescriptionKey: message])
+        loadingRequest.finishLoading(with: error)
+        task?.cancel()
+        session?.finishTasksAndInvalidate()
+        notifyFinish()
+    }
+
+    private func notifyFinish() {
+        guard !notifiedFinish else { return }
+        notifiedFinish = true
+        let callback = onFinish
+        onFinish = nil
+        callback?()
+    }
+
+    private static func mimeType(from http: HTTPURLResponse, url: URL) -> String {
+        if let raw = http.value(forHTTPHeaderField: "Content-Type") {
+            let mime = raw.components(separatedBy: ";").first?
+                .trimmingCharacters(in: .whitespaces).lowercased() ?? ""
+            if !mime.isEmpty && mime != "application/octet-stream" && mime != "binary/octet-stream" {
+                return mime
+            }
+        }
+        switch url.pathExtension.lowercased() {
+        case "mp4", "m4v":
+            return "video/mp4"
+        case "mov":
+            return "video/quicktime"
+        case "m4a":
+            return "audio/mp4"
+        case "mp3":
+            return "audio/mpeg"
+        case "ts", "m2ts", "mts":
+            return "video/mp2t"
+        case "3gp", "3g2":
+            return "video/3gpp"
+        case "webm":
+            return "video/webm"
+        case "mkv":
+            return "video/x-matroska"
+        case "avi":
+            return "video/x-msvideo"
+        default:
+            return "video/mp4"
+        }
+    }
+}

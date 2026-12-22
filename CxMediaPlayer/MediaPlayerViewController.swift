@@ -35,6 +35,9 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     private var panStartVolume: Float = 1
     private var lastVolume: Float = 1
     private var itemObservation: NSKeyValueObservation?
+    private var resourceLoader: WebDAVResourceLoader?
+    private var streamingRemote = false
+    private var currentMediaItem: MediaItem?
 
     private var speedIndex = 0
     private let speeds: [Float] = [1.0, 1.5, 2.0]
@@ -395,6 +398,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         guard items.indices.contains(index) else { return }
         currentIndex = index
         let item = items[index]
+        currentMediaItem = item
 
         if slideshowActive && item.kind == .video {
             stopSlideshow()
@@ -409,6 +413,9 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         imageView.isHidden = true
 
         itemObservation = nil
+        streamingRemote = false
+        resourceLoader?.cancelAll()
+        resourceLoader = nil
         hideLoadingOverlay()
         player?.pause()
         playerLayer?.removeFromSuperlayer()
@@ -445,11 +452,62 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             startPlayback(url: local, token: token)
             return
         }
-        guard item.remoteURL != nil else {
+        guard let remote = item.remoteURL else {
             showPlaybackError("无效的视频地址")
             return
         }
-        // 远程视频先下载到本地缓存再播放，避免 AVPlayer 直连 WebDAV 鉴权/证书导致的持续黑屏
+        // 优先边下边播：AVAssetResourceLoader 代发携带鉴权/允许自签证书的 Range 请求，
+        // 无需等待整段视频下载完成，打开即可播放；失败时再降级为下载缓存后播放
+        showLoadingOverlay(text: "正在缓冲视频…")
+        if let (asset, loader) = WebDAVResourceLoader.makeAsset(remoteURL: remote, headers: item.headers) {
+            resourceLoader = loader
+            startStreamingPlayback(asset: asset, token: token)
+        } else {
+            downloadAndPlay(item, token: token)
+        }
+    }
+
+    private func startStreamingPlayback(asset: AVURLAsset, token: Int) {
+        guard token == loadToken else { return }
+        streamingRemote = true
+        let playerItem = AVPlayerItem(asset: asset)
+        itemObservation = playerItem.observe(\.status, options: [.new]) { [weak self] item, _ in
+            DispatchQueue.main.async {
+                guard let self = self, self.loadToken == token else { return }
+                switch item.status {
+                case .readyToPlay:
+                    self.hideLoadingOverlay()
+                case .failed:
+                    if self.streamingRemote {
+                        // 流式播放失败（如服务器不支持 Range），降级为完整下载缓存后播放
+                        self.downloadAndPlayCurrentItem(token: token)
+                    } else {
+                        self.player?.pause()
+                        self.showPlaybackError(item.error?.localizedDescription ?? "视频格式不受支持")
+                    }
+                default:
+                    break
+                }
+            }
+        }
+        attachPlayer(playerItem: playerItem)
+    }
+
+    private func downloadAndPlayCurrentItem(token: Int) {
+        guard let item = currentMediaItem else { return }
+        streamingRemote = false
+        itemObservation = nil
+        player?.pause()
+        playerLayer?.removeFromSuperlayer()
+        playerLayer = nil
+        player = nil
+        playerContainer.isHidden = true
+        resourceLoader?.cancelAll()
+        resourceLoader = nil
+        downloadAndPlay(item, token: token)
+    }
+
+    private func downloadAndPlay(_ item: MediaItem, token: Int) {
         showLoadingOverlay(text: "正在加载视频…")
         VideoLoader.shared.load(item: item, progress: { [weak self] ratio in
             guard let self = self, self.loadToken == token else { return }
@@ -487,16 +545,24 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
 
     private func startPlayback(url: URL, token: Int) {
         guard token == loadToken else { return }
+        streamingRemote = false
         let asset = AVURLAsset(url: url)
         let playerItem = AVPlayerItem(asset: asset)
         itemObservation = playerItem.observe(\.status, options: [.new]) { [weak self] item, _ in
-            guard item.status == .failed else { return }
             DispatchQueue.main.async {
                 guard let self = self, self.loadToken == token else { return }
-                self.player?.pause()
-                self.showPlaybackError(item.error?.localizedDescription ?? "视频格式不受支持")
+                if item.status == .readyToPlay {
+                    self.hideLoadingOverlay()
+                } else if item.status == .failed {
+                    self.player?.pause()
+                    self.showPlaybackError(item.error?.localizedDescription ?? "视频格式不受支持")
+                }
             }
         }
+        attachPlayer(playerItem: playerItem)
+    }
+
+    private func attachPlayer(playerItem: AVPlayerItem) {
         let newPlayer = AVPlayer(playerItem: playerItem)
         newPlayer.volume = lastVolume
         newPlayer.automaticallyWaitsToMinimizeStalling = true
@@ -518,6 +584,10 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     private func cleanup() {
         stopSlideshow()
         itemObservation = nil
+        streamingRemote = false
+        resourceLoader?.cancelAll()
+        resourceLoader = nil
+        currentMediaItem = nil
         player?.pause()
         player = nil
         playerLayer?.removeFromSuperlayer()
