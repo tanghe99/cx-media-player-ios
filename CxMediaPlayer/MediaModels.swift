@@ -63,7 +63,7 @@ enum ImageLoader {
             }
             let semaphore = DispatchSemaphore(value: 0)
             var fetched: Data?
-            URLSession.shared.dataTask(with: request) { body, _, _ in
+            WebDAVClient.session.dataTask(with: request) { body, _, _ in
                 fetched = body
                 semaphore.signal()
             }.resume()

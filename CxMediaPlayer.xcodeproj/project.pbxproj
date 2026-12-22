@@ -14,6 +14,7 @@
 		A10000000000000000000005 /* SlideshowOptionsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000005 /* SlideshowOptionsViewController.swift */; };
 		A10000000000000000000006 /* MediaPlayerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000006 /* MediaPlayerViewController.swift */; };
 		A10000000000000000000007 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000009 /* Assets.xcassets */; };
+		A10000000000000000000008 /* WebDAVConnectViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000010 /* WebDAVConnectViewController.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -26,6 +27,7 @@
 		B10000000000000000000007 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		B10000000000000000000008 /* CxMediaPlayer.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CxMediaPlayer.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B10000000000000000000009 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		B10000000000000000000010 /* WebDAVConnectViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebDAVConnectViewController.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -56,6 +58,7 @@
 				B10000000000000000000004 /* FileBrowserViewController.swift */,
 				B10000000000000000000005 /* SlideshowOptionsViewController.swift */,
 				B10000000000000000000006 /* MediaPlayerViewController.swift */,
+				B10000000000000000000010 /* WebDAVConnectViewController.swift */,
 				B10000000000000000000009 /* Assets.xcassets */,
 				B10000000000000000000007 /* Info.plist */,
 			);
@@ -145,6 +148,7 @@
 				A10000000000000000000004 /* FileBrowserViewController.swift in Sources */,
 				A10000000000000000000005 /* SlideshowOptionsViewController.swift in Sources */,
 				A10000000000000000000006 /* MediaPlayerViewController.swift in Sources */,
+				A10000000000000000000008 /* WebDAVConnectViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -199,7 +203,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 5;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = CxMediaPlayer/Info.plist;
@@ -208,7 +212,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.3;
+				MARKETING_VERSION = 1.4;
 				PRODUCT_BUNDLE_IDENTIFIER = com.alphainventor.cxmediaplayer;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -223,7 +227,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 5;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = CxMediaPlayer/Info.plist;
@@ -232,7 +236,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.3;
+				MARKETING_VERSION = 1.4;
 				PRODUCT_BUNDLE_IDENTIFIER = com.alphainventor.cxmediaplayer;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

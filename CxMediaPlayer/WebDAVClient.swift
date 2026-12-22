@@ -59,29 +59,47 @@ final class WebDAVClient {
         return num >= 1 && num <= 65535
     }
 
-    init?(baseURLString: String, port: String = "", username: String, password: String) {
-        let value = WebDAVClient.sanitizeAddress(baseURLString)
+    /// 统一的网络会话：允许局域网 WebDAV 常见的自签名 HTTPS 证书
+    static let session: URLSession = {
+        return URLSession(configuration: .default, delegate: SelfSignedSessionDelegate(), delegateQueue: nil)
+    }()
+
+    init?(host: String, port: String = "", useHTTPS: Bool = false, username: String, password: String) {
+        var cleanHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        cleanHost = cleanHost.precomposedStringWithCompatibilityMapping
+        let junk = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{200B}\u{FEFF}\u{00A0}"))
+        cleanHost = cleanHost.components(separatedBy: junk).joined()
+        // 如果用户把协议头也写进了主机栏，去掉它（协议由开关决定）
+        if let range = cleanHost.range(of: "://") {
+            cleanHost = String(cleanHost[range.upperBound...])
+        }
+        while cleanHost.hasPrefix("/") {
+            cleanHost.removeFirst()
+        }
+        while cleanHost.hasSuffix("/") {
+            cleanHost.removeLast()
+        }
+        guard !cleanHost.isEmpty else { return nil }
+        let raw = "\(useHTTPS ? "https" : "http")://\(cleanHost)"
         var comps: URLComponents?
-        if let c = URLComponents(string: value) {
+        if let c = URLComponents(string: raw) {
             comps = c
-        } else if let encoded = value.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+        } else if let encoded = raw.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
                   let c = URLComponents(string: encoded) {
             comps = c
         }
         guard var components = comps,
-              let scheme = components.scheme?.lowercased(),
-              scheme == "http" || scheme == "https" else {
+              let hostPart = components.host,
+              !hostPart.isEmpty else {
             return nil
         }
-        // 独立的端口栏优先于地址中自带的端口
+        // 独立的端口栏优先于主机栏里可能自带的端口
         let portValue = WebDAVClient.sanitizePort(port)
         if !portValue.isEmpty {
             guard let num = Int(portValue), num >= 1, num <= 65535 else { return nil }
             components.port = num
         }
-        guard let host = components.host, !host.isEmpty, let url = components.url else {
-            return nil
-        }
+        guard let url = components.url else { return nil }
         self.baseURL = url
         self.username = username
         self.password = password
@@ -122,7 +140,7 @@ final class WebDAVClient {
         """
         request.httpBody = body.data(using: .utf8)
 
-        URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+        WebDAVClient.session.dataTask(with: request) { [weak self] data, response, error in
             guard let self = self else { return }
             if let error = error {
                 let code = (error as NSError).code
@@ -254,5 +272,25 @@ private final class WebDAVParser: NSObject, XMLParserDelegate {
         default:
             break
         }
+    }
+}
+
+/// 接受局域网设备（路由器/NAS）常见的自签名 HTTPS 证书。
+private final class SelfSignedSessionDelegate: NSObject, URLSessionDelegate, URLSessionTaskDelegate {
+    private func handle(_ challenge: URLAuthenticationChallenge, _ completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+           let trust = challenge.protectionSpace.serverTrust {
+            completionHandler(.useCredential, URLCredential(trust: trust))
+        } else {
+            completionHandler(.performDefaultHandling, nil)
+        }
+    }
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        handle(challenge, completionHandler)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        handle(challenge, completionHandler)
     }
 }
