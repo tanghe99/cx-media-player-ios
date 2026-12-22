@@ -393,6 +393,43 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         updateSlideshowButton()
     }
 
+    private func setupLoadingView() {
+        loadingView.backgroundColor = UIColor(white: 0.06, alpha: 0.82)
+        loadingView.layer.cornerRadius = 18
+        loadingView.layer.borderWidth = 0.8
+        loadingView.layer.borderColor = UIColor(white: 1, alpha: 0.14).cgColor
+        loadingView.isHidden = true
+        loadingView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(loadingView)
+
+        loadingSpinner.color = .white
+        loadingSpinner.hidesWhenStopped = true
+        loadingSpinner.translatesAutoresizingMaskIntoConstraints = false
+        loadingView.addSubview(loadingSpinner)
+
+        loadingLabel.textColor = .white
+        loadingLabel.font = .systemFont(ofSize: 14, weight: .medium)
+        loadingLabel.numberOfLines = 0
+        loadingLabel.textAlignment = .center
+        loadingLabel.translatesAutoresizingMaskIntoConstraints = false
+        loadingView.addSubview(loadingLabel)
+
+        NSLayoutConstraint.activate([
+            loadingView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            loadingView.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            loadingView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 24),
+            loadingView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -24),
+
+            loadingSpinner.topAnchor.constraint(equalTo: loadingView.topAnchor, constant: 18),
+            loadingSpinner.centerXAnchor.constraint(equalTo: loadingView.centerXAnchor),
+
+            loadingLabel.topAnchor.constraint(equalTo: loadingSpinner.bottomAnchor, constant: 10),
+            loadingLabel.leadingAnchor.constraint(equalTo: loadingView.leadingAnchor, constant: 18),
+            loadingLabel.trailingAnchor.constraint(equalTo: loadingView.trailingAnchor, constant: -18),
+            loadingLabel.bottomAnchor.constraint(equalTo: loadingView.bottomAnchor, constant: -16)
+        ])
+    }
+
     private func styleBarButton(_ button: UIButton, symbol: String, pointSize: CGFloat) {
         let config = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .semibold)
         button.setImage(UIImage(systemName: symbol, withConfiguration: config), for: .normal)
