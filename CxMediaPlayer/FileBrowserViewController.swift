@@ -371,6 +371,26 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDataSou
     }
 }
 
+/// 系统风格图标
+enum SystemIcons {
+    /// 与系统「文件」App 风格一致的文件夹图标（SF Symbol 分层着色）
+    static func folder(pointSize: CGFloat) -> UIImage? {
+        let sizeConfig = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .regular)
+        if #available(iOS 15.0, *) {
+            let colorConfig = UIImage.SymbolConfiguration(hierarchicalColor: .systemBlue)
+            return UIImage(systemName: "folder.fill", withConfiguration: sizeConfig.applying(colorConfig))
+        }
+        return UIImage(systemName: "folder.fill", withConfiguration: sizeConfig)?
+            .withTintColor(.systemBlue, renderingMode: .alwaysOriginal)
+    }
+
+    static func symbol(_ name: String, pointSize: CGFloat, color: UIColor) -> UIImage? {
+        let config = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .regular)
+        return UIImage(systemName: name, withConfiguration: config)?
+            .withTintColor(color, renderingMode: .alwaysOriginal)
+    }
+}
+
 /// 支持网格 / 列表 / 紧凑三种显示模式的文件单元格。
 private final class FileEntryCell: UICollectionViewCell {
     private let thumbView = UIImageView()
@@ -435,24 +455,30 @@ private final class FileEntryCell: UICollectionViewCell {
             thumbView.tintColor = nil
             thumbView.backgroundColor = .secondarySystemBackground
         } else {
-            let symbol: String
-            let tint: UIColor
-            if entry.isDirectory {
-                symbol = "folder"
-                tint = .systemYellow
-            } else if entry.kind == .image {
-                symbol = "photo"
-                tint = .systemBlue
-            } else if entry.kind == .video {
-                symbol = "film"
-                tint = .systemPurple
-            } else {
-                symbol = "doc"
-                tint = .secondaryLabel
+            let pointSize: CGFloat
+            switch mode {
+            case .grid:
+                pointSize = 54
+            case .list:
+                pointSize = 30
+            case .compact:
+                pointSize = 20
             }
-            thumbView.image = UIImage(systemName: symbol)
+            if entry.isDirectory {
+                // 使用系统分层着色的 folder.fill，外观与 iOS 系统「文件」App 的文件夹图标一致
+                thumbView.image = SystemIcons.folder(pointSize: pointSize)
+                thumbView.tintColor = nil
+            } else if entry.kind == .image {
+                thumbView.image = SystemIcons.symbol("photo", pointSize: pointSize, color: .systemBlue)
+                thumbView.tintColor = nil
+            } else if entry.kind == .video {
+                thumbView.image = SystemIcons.symbol("film", pointSize: pointSize, color: .systemPurple)
+                thumbView.tintColor = nil
+            } else {
+                thumbView.image = SystemIcons.symbol("doc", pointSize: pointSize, color: .secondaryLabel)
+                thumbView.tintColor = nil
+            }
             thumbView.contentMode = .scaleAspectFit
-            thumbView.tintColor = tint
             thumbView.backgroundColor = .clear
         }
         thumbView.backgroundColor = image == nil ? .clear : .secondarySystemBackground

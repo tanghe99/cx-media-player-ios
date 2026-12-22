@@ -23,13 +23,18 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     private let backButton = UIButton(type: .system)
     private let slideshowButton = UIButton(type: .system)
     private let speedButton = UIButton(type: .system)
+    private let loadingView = UIView()
+    private let loadingSpinner = UIActivityIndicatorView(style: .large)
+    private let loadingLabel = UILabel()
 
     private var zoomScale: CGFloat = 1
     private var pinchStartScale: CGFloat = 1
     private var panMode: PanMode = .none
+    private var panAxisHorizontal = false
     private var panStartBrightness: CGFloat = 0.5
     private var panStartVolume: Float = 1
     private var lastVolume: Float = 1
+    private var itemObservation: NSKeyValueObservation?
 
     private var speedIndex = 0
     private let speeds: [Float] = [1.0, 1.5, 2.0]
@@ -130,6 +135,24 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         imageView.translatesAutoresizingMaskIntoConstraints = false
         stageView.addSubview(imageView)
 
+        loadingView.backgroundColor = UIColor(white: 0, alpha: 0.55)
+        loadingView.layer.cornerRadius = 14
+        loadingView.isHidden = true
+        loadingView.translatesAutoresizingMaskIntoConstraints = false
+        stageView.addSubview(loadingView)
+
+        loadingSpinner.color = .white
+        loadingSpinner.hidesWhenStopped = true
+        loadingSpinner.translatesAutoresizingMaskIntoConstraints = false
+        loadingView.addSubview(loadingSpinner)
+
+        loadingLabel.textColor = .white
+        loadingLabel.font = .systemFont(ofSize: 14, weight: .medium)
+        loadingLabel.numberOfLines = 0
+        loadingLabel.textAlignment = .center
+        loadingLabel.translatesAutoresizingMaskIntoConstraints = false
+        loadingView.addSubview(loadingLabel)
+
         NSLayoutConstraint.activate([
             stageView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             stageView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -144,7 +167,20 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             imageView.leadingAnchor.constraint(equalTo: stageView.leadingAnchor),
             imageView.trailingAnchor.constraint(equalTo: stageView.trailingAnchor),
             imageView.topAnchor.constraint(equalTo: stageView.topAnchor),
-            imageView.bottomAnchor.constraint(equalTo: stageView.bottomAnchor)
+            imageView.bottomAnchor.constraint(equalTo: stageView.bottomAnchor),
+
+            loadingView.centerXAnchor.constraint(equalTo: stageView.centerXAnchor),
+            loadingView.centerYAnchor.constraint(equalTo: stageView.centerYAnchor),
+            loadingView.leadingAnchor.constraint(greaterThanOrEqualTo: stageView.leadingAnchor, constant: 24),
+            loadingView.trailingAnchor.constraint(lessThanOrEqualTo: stageView.trailingAnchor, constant: -24),
+
+            loadingSpinner.topAnchor.constraint(equalTo: loadingView.topAnchor, constant: 18),
+            loadingSpinner.centerXAnchor.constraint(equalTo: loadingView.centerXAnchor),
+
+            loadingLabel.topAnchor.constraint(equalTo: loadingSpinner.bottomAnchor, constant: 10),
+            loadingLabel.leadingAnchor.constraint(equalTo: loadingView.leadingAnchor, constant: 18),
+            loadingLabel.trailingAnchor.constraint(equalTo: loadingView.trailingAnchor, constant: -18),
+            loadingLabel.bottomAnchor.constraint(equalTo: loadingView.bottomAnchor, constant: -16)
         ])
 
         styleCircleButton(backButton, symbol: "chevron.left")
@@ -237,22 +273,41 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             panStartVolume = player?.volume ?? lastVolume
         case .changed:
             if panMode == .undecided {
-                if abs(translation.x) > 8 && abs(translation.x) > abs(translation.y) {
-                    panMode = location.y < height / 2 ? .brightness : .volume
-                } else if abs(translation.y) > 8 && abs(translation.y) >= abs(translation.x) {
-                    panMode = .page
+                let horizontalDominant = abs(translation.x) > 8 && abs(translation.x) > abs(translation.y)
+                let verticalDominant = abs(translation.y) > 8 && abs(translation.y) >= abs(translation.x)
+                if slideshowActive {
+                    // 幻灯片模式：左右滑换图，上下滑调亮度/音量
+                    if horizontalDominant {
+                        panMode = .page
+                        panAxisHorizontal = true
+                    } else if verticalDominant {
+                        panMode = location.x < width / 2 ? .brightness : .volume
+                        panAxisHorizontal = false
+                    }
+                } else {
+                    if verticalDominant {
+                        panMode = .page
+                        panAxisHorizontal = false
+                    } else if horizontalDominant {
+                        panMode = location.y < height / 2 ? .brightness : .volume
+                        panAxisHorizontal = true
+                    }
                 }
             }
             switch panMode {
             case .page:
                 if items.count > 1 {
-                    stageView.transform = CGAffineTransform(translationX: 0, y: translation.y * 0.9)
+                    if panAxisHorizontal {
+                        stageView.transform = CGAffineTransform(translationX: translation.x * 0.9, y: 0)
+                    } else {
+                        stageView.transform = CGAffineTransform(translationX: 0, y: translation.y * 0.9)
+                    }
                 }
             case .brightness:
-                let delta = translation.x / width
+                let delta = panAxisHorizontal ? translation.x / width : translation.y / height
                 setBrightness(panStartBrightness + delta)
             case .volume:
-                let delta = Float(translation.x / width)
+                let delta = Float(panAxisHorizontal ? translation.x / width : translation.y / height)
                 let value = max(0, min(1, panStartVolume + delta))
                 lastVolume = value
                 player?.volume = value
@@ -261,17 +316,33 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             }
         case .ended, .cancelled, .failed:
             if panMode == .page {
-                let velocityY = gesture.velocity(in: view).y
-                let threshold = height * 0.18
-                if (translation.y < -threshold || velocityY < -800) && currentIndex < items.count - 1 {
-                    switchTo(currentIndex + 1, direction: -1)
-                } else if (translation.y > threshold || velocityY > 800) && currentIndex > 0 {
-                    switchTo(currentIndex - 1, direction: 1)
+                if panAxisHorizontal {
+                    let velocityX = gesture.velocity(in: view).x
+                    let threshold = width * 0.18
+                    if (translation.x < -threshold || velocityX < -800) && currentIndex < items.count - 1 {
+                        switchTo(currentIndex + 1, direction: -1, horizontal: true)
+                    } else if (translation.x > threshold || velocityX > 800) && currentIndex > 0 {
+                        switchTo(currentIndex - 1, direction: 1, horizontal: true)
+                    } else {
+                        UIView.animate(withDuration: 0.25, delay: 0,
+                                       usingSpringWithDamping: 0.85, initialSpringVelocity: 0.5,
+                                       options: []) {
+                            self.stageView.transform = .identity
+                        }
+                    }
                 } else {
-                    UIView.animate(withDuration: 0.25, delay: 0,
-                                   usingSpringWithDamping: 0.85, initialSpringVelocity: 0.5,
-                                   options: []) {
-                        self.stageView.transform = .identity
+                    let velocityY = gesture.velocity(in: view).y
+                    let threshold = height * 0.18
+                    if (translation.y < -threshold || velocityY < -800) && currentIndex < items.count - 1 {
+                        switchTo(currentIndex + 1, direction: -1)
+                    } else if (translation.y > threshold || velocityY > 800) && currentIndex > 0 {
+                        switchTo(currentIndex - 1, direction: 1)
+                    } else {
+                        UIView.animate(withDuration: 0.25, delay: 0,
+                                       usingSpringWithDamping: 0.85, initialSpringVelocity: 0.5,
+                                       options: []) {
+                            self.stageView.transform = .identity
+                        }
                     }
                 }
             }
@@ -337,6 +408,8 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         imageView.image = nil
         imageView.isHidden = true
 
+        itemObservation = nil
+        hideLoadingOverlay()
         player?.pause()
         playerLayer?.removeFromSuperlayer()
         playerLayer = nil
@@ -372,31 +445,59 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             startPlayback(url: local, token: token)
             return
         }
-        guard let remote = item.remoteURL else { return }
-        // 远程视频经本机回环代理播放，解决 Basic 鉴权与自签名 HTTPS 证书问题
-        LocalMediaProxy.shared.localURL(for: remote, headers: item.headers) { [weak self] proxyURL in
-            guard let self = self, self.loadToken == token else { return }
-            if let proxyURL = proxyURL {
-                self.startPlayback(url: proxyURL, token: token)
-            } else {
-                self.startPlayback(url: remote, token: token, headers: item.headers)
-            }
+        guard item.remoteURL != nil else {
+            showPlaybackError("无效的视频地址")
+            return
         }
+        // 远程视频先下载到本地缓存再播放，避免 AVPlayer 直连 WebDAV 鉴权/证书导致的持续黑屏
+        showLoadingOverlay(text: "正在加载视频…")
+        VideoLoader.shared.load(item: item, progress: { [weak self] ratio in
+            guard let self = self, self.loadToken == token else { return }
+            let percent = Int(max(0, min(1, ratio)) * 100)
+            self.loadingLabel.text = "正在加载视频 \(percent)%"
+        }, completion: { [weak self] result in
+            guard let self = self, self.loadToken == token else { return }
+            switch result {
+            case .success(let url):
+                self.hideLoadingOverlay()
+                self.startPlayback(url: url, token: token)
+            case .failure(let message):
+                self.showPlaybackError(message)
+            }
+        })
     }
 
-    private func startPlayback(url: URL, token: Int, headers: [String: String] = [:]) {
+    private func showLoadingOverlay(text: String) {
+        loadingLabel.text = text
+        loadingView.isHidden = false
+        loadingSpinner.startAnimating()
+    }
+
+    private func hideLoadingOverlay() {
+        loadingSpinner.stopAnimating()
+        loadingView.isHidden = true
+        loadingLabel.text = nil
+    }
+
+    private func showPlaybackError(_ message: String) {
+        loadingSpinner.stopAnimating()
+        loadingLabel.text = "无法播放此视频\n\(message)"
+        loadingView.isHidden = false
+    }
+
+    private func startPlayback(url: URL, token: Int) {
         guard token == loadToken else { return }
-        var options: [String: Any] = [:]
-        if !headers.isEmpty {
-            options["AVURLAssetHTTPHeaderFieldsKey"] = headers
+        let asset = AVURLAsset(url: url)
+        let playerItem = AVPlayerItem(asset: asset)
+        itemObservation = playerItem.observe(\.status, options: [.new]) { [weak self] item, _ in
+            guard item.status == .failed else { return }
+            DispatchQueue.main.async {
+                guard let self = self, self.loadToken == token else { return }
+                self.player?.pause()
+                self.showPlaybackError(item.error?.localizedDescription ?? "视频格式不受支持")
+            }
         }
-        let asset: AVURLAsset
-        if options.isEmpty {
-            asset = AVURLAsset(url: url)
-        } else {
-            asset = AVURLAsset(url: url, options: options)
-        }
-        let newPlayer = AVPlayer(playerItem: AVPlayerItem(asset: asset))
+        let newPlayer = AVPlayer(playerItem: playerItem)
         newPlayer.volume = lastVolume
         newPlayer.automaticallyWaitsToMinimizeStalling = true
         playerContainer.isHidden = false
@@ -416,29 +517,37 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
 
     private func cleanup() {
         stopSlideshow()
+        itemObservation = nil
         player?.pause()
         player = nil
         playerLayer?.removeFromSuperlayer()
         playerLayer = nil
+        hideLoadingOverlay()
     }
 
     // MARK: - Switching
 
-    private func switchTo(_ index: Int, direction: CGFloat) {
+    private func switchTo(_ index: Int, direction: CGFloat, horizontal: Bool = false) {
         guard items.indices.contains(index), index != currentIndex else {
             if index == currentIndex && slideshowActive {
                 scheduleSlideshow()
             }
             return
         }
-        let height = max(1, view.bounds.height)
-        let offset = height * direction
+        let length = horizontal ? max(1, view.bounds.width) : max(1, view.bounds.height)
+        let offset = length * direction
+        let outTransform = horizontal
+            ? CGAffineTransform(translationX: offset, y: 0)
+            : CGAffineTransform(translationX: 0, y: offset)
+        let inTransform = horizontal
+            ? CGAffineTransform(translationX: -offset * 0.25, y: 0)
+            : CGAffineTransform(translationX: 0, y: -offset * 0.25)
         stageView.layer.removeAllAnimations()
         UIView.animate(withDuration: 0.16, delay: 0, options: [.curveEaseIn]) {
-            self.stageView.transform = CGAffineTransform(translationX: 0, y: offset)
+            self.stageView.transform = outTransform
         } completion: { _ in
             self.showItem(at: index)
-            self.stageView.transform = CGAffineTransform(translationX: 0, y: -offset * 0.25)
+            self.stageView.transform = inTransform
             UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut]) {
                 self.stageView.transform = .identity
             }
@@ -579,7 +688,9 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         if target == currentIndex {
             scheduleSlideshow()
         } else {
-            switchTo(target, direction: -1)
+            // 幻灯片播放使用左右滑动的换图动画
+            let direction: CGFloat = target > currentIndex ? -1 : 1
+            switchTo(target, direction: direction, horizontal: true)
         }
     }
 }

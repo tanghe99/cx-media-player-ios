@@ -78,8 +78,12 @@ CxMediaPlayer-iOS/
 │  ├─ AppDelegate.swift
 │  ├─ MediaModels.swift                  // 媒体模型、类型判定、图片降采样加载
 │  ├─ WebDAVClient.swift                 // WebDAV PROPFIND / Basic Auth / XML 解析
-│  ├─ FileBrowserViewController.swift    // 本地与 WebDAV 文件列表、导入
-│  ├─ MediaPlayerViewController.swift    // 上下滑播放器、缩放、亮度音量、幻灯片
+│  ├─ FileBrowserViewController.swift    // 本地与 WebDAV 文件列表、网格/列表/紧凑视图
+│  ├─ FileViewOptionsViewController.swift // 排列与排序设置
+│  ├─ WebDAVConnectViewController.swift  // WebDAV 连接表单（主机/端口/协议/账号）
+│  ├─ WebDAVAccountsViewController.swift // 已保存的 WebDAV 账户
+│  ├─ VideoLoader.swift                  // 远程视频下载缓存与进度回调
+│  ├─ MediaPlayerViewController.swift    // 上下滑播放器、缩放、亮度音量、幻灯片（左右换图）
 │  ├─ SlideshowOptionsViewController.swift
 │  └─ Info.plist
 ├─ .github/workflows/build-ipa.yml

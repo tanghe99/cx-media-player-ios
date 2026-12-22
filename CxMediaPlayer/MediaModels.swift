@@ -13,6 +13,7 @@ struct MediaItem {
     let localURL: URL?
     let remoteURL: URL?
     let headers: [String: String]
+    let size: Int64
 }
 
 struct FileEntry {
@@ -39,7 +40,7 @@ struct FileEntry {
 
     func mediaItem() -> MediaItem? {
         guard let kind = kind else { return nil }
-        return MediaItem(name: name, kind: kind, localURL: localURL, remoteURL: remoteURL, headers: headers)
+        return MediaItem(name: name, kind: kind, localURL: localURL, remoteURL: remoteURL, headers: headers, size: size)
     }
 }
 
