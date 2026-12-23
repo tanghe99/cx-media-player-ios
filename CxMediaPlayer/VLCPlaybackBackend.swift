@@ -38,11 +38,11 @@ final class VLCPlaybackBackend: NSObject, VLCMediaPlayerDelegate {
     }
 
     var currentSeconds: Double {
-        (player.time?.value?.doubleValue ?? 0) / 1000.0
+        (player.time.value?.doubleValue ?? 0) / 1000.0
     }
 
     var durationSeconds: Double {
-        let length = (media.length?.value?.doubleValue ?? 0) / 1000.0
+        let length = (media.length.value?.doubleValue ?? 0) / 1000.0
         if length > 0 { return length }
         let remaining = (player.remainingTime?.value?.doubleValue ?? 0) / 1000.0
         return max(0, currentSeconds + remaining)

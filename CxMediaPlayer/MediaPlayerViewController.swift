@@ -100,6 +100,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     private var vlc: VLCPlaybackBackend?
     private var vlcMode = false
     private var vlcFallbackUsed = false
+    private var downloadFallbackUsed = false
 
     // MARK: Controls auto-hide
     private var controlsVisible = true
@@ -1276,6 +1277,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         releasePlayer()
         streamingRemote = false
         vlcFallbackUsed = false
+        downloadFallbackUsed = false
         resourceLoader?.cancelAll()
         resourceLoader = nil
         hideLoadingOverlay()
@@ -1406,7 +1408,8 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         guard token == loadToken else { return }
         // VLC 直连失败（如 HTTPS 自签证书、服务器要求特殊鉴权）时，
         // 退回完整下载缓存，再用 VLC 从本地文件解码
-        if let item = currentMediaItem, item.localURL == nil {
+        if let item = currentMediaItem, item.localURL == nil, !downloadFallbackUsed {
+            downloadFallbackUsed = true
             downloadAndPlay(item, token: token)
         } else {
             showPlaybackError(message)
