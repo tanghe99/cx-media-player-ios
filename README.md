@@ -1,14 +1,19 @@
 # Cx Media Player（iOS / iPadOS）
 
-这是按 Android 改动版功能重写的原生 iOS 工程，使用 UIKit + AVFoundation，并通过 Swift Package 接入 MobileVLCKit（VLC 解码引擎）以兼容 WebM/MKV/AVI 等格式；无 Storyboard。工程可以在 iPhone 和 iPad 上运行（`TARGETED_DEVICE_FAMILY = 1,2`，最低 iOS 14.0）。
+这是按 Android 改动版功能重写的原生 iOS 工程，使用 UIKit + AVFoundation，并通过 Swift Package 接入 MobileVLCKit（VLC 解码引擎，兼容 WebM/MKV/AVI 等格式）与 AMSMB2（SMB2/3 共享访问）；无 Storyboard。工程可以在 iPhone 和 iPad 上运行（`TARGETED_DEVICE_FAMILY = 1,2`，最低 iOS 14.0）。
 
 > 说明：APK 无法直接转换成 IPA，本工程是功能对应的 iOS 原生实现，不是原 APK 的二进制转换。
 
 ## 已实现功能（与 Android 版对应）
 
+- 首页位置分区：启动后先进入「我的媒体」首页，分三区展示位置入口：
+  - **WebDAV 账户**：直接列出已保存账户的名称与地址，点击即进入该账户根目录；右上角 + 可新增，左滑可编辑/删除。
+  - **其他网盘**：SMB 共享、FTP 位置的名称与地址，点击进入目录浏览；SMB 未填共享名时先自动列出服务器上的共享。
+  - **本机与系统目录**：App 文档目录，以及通过系统文件选择器打开 iCloud Drive / 我的 iPhone / 其他 App 文件夹。
 - 本地文件浏览：读取 App 的 Documents 目录，支持子目录、图片/视频/其他文件识别与排序。
 - 导入文件：右上角 `+` 调用系统文件选择器，可一次导入多张图片/多个视频（自动重名处理）；同时在 Info.plist 开启了 `UIFileSharingEnabled` 和 `LSSupportsOpeningDocumentsInPlace`，可通过“文件”App 或电脑直接放入 Documents。
 - WebDAV 浏览：右上角 `WebDAV` 输入地址/用户名/密码（自动记住），PROPFIND 列表、子目录浏览。
+- SMB / FTP 浏览：SMB 通过 AMSMB2 列共享与目录，FTP 通过内置轻量客户端（控制连接 + PASV 数据连接）列目录；两者都把 `smb://` / `ftp://` 直连地址交给 VLC 边下边播，图片按需下载到缓存后显示缩略图与播放。
 - 图片 + 视频混合列表：点击任意图片或视频进入全屏播放器，列表按当前目录顺序播放，图片与视频可相互滑动切换。
 - 抖音式上下滑：
   - 上滑下一条、下滑上一条，拖动时画面跟随手指移动；
@@ -29,12 +34,12 @@
 ## 与 Android 版的差异 / iOS 限制
 
 - iOS 不允许像 Android 那样扫描整机存储，只能访问 App 沙盒（Documents）和用户通过文件选择器/“文件”App 授权的文件。
-- 未实现原版 Cx File Explorer 的压缩包、FTP/SMB、双栏管理等其他文件管理功能；本工程聚焦此前改动过的媒体浏览与播放链路。
+- 未实现压缩包、双栏管理等文件管理功能；SMB / FTP 已支持目录浏览与播放，但不含上传/重命名/删除等写操作。
 - 未实现“外挂字幕”等原播放器已有但本次未涉及的功能。
 
 ## 在 Mac 上编译
 
-1. 用 Xcode 15 或更高版本打开 `CxMediaPlayer.xcodeproj`；首次打开需联网解析 Swift Package（MobileVLCKit xcframework 约 215MB）。
+1. 用 Xcode 15 或更高版本打开 `CxMediaPlayer.xcodeproj`；首次打开需联网解析 Swift Package（MobileVLCKit xcframework 约 215MB、AMSMB2 源码包）。
 2. 选中 `CxMediaPlayer` target → Signing & Capabilities，选择你的 Team 并修改 Bundle Identifier（默认 `com.alphainventor.cxmediaplayer`）。
 3. 连接 iPhone/iPad 运行，或选择 Archive 导出 IPA/TestFlight。
 
@@ -88,7 +93,13 @@ cd build && zip -qr CxMediaPlayer-unsigned.ipa Payload
 CxMediaPlayer-iOS/
 ├─ CxMediaPlayer.xcodeproj/
 ├─ CxMediaPlayer/
-│  ├─ AppDelegate.swift
+│  ├─ AppDelegate.swift                   // 启动进入首页
+│  ├─ HomeViewController.swift             // 首页：WebDAV 账户 / 其他网盘 / 本机与系统目录
+│  ├─ NetworkLocation.swift                // SMB/FTP 位置模型、持久化与图片缓存解析
+│  ├─ NetworkLocationEditorViewController.swift // 添加/编辑 SMB/FTP 位置表单
+│  ├─ SMBClient.swift                      // AMSMB2 封装：列共享、列目录、下载到缓存
+│  ├─ FTPClient.swift                      // 轻量 FTP 客户端：PASV 列目录与下载
+│  ├─ RemoteBrowserViewController.swift   // SMB/FTP 目录浏览与媒体播放入口
 │  ├─ MediaModels.swift                  // 媒体模型、类型判定、图片降采样加载
 │  ├─ WebDAVClient.swift                 // WebDAV PROPFIND / Basic Auth / XML 解析
 │  ├─ FileBrowserViewController.swift    // 本地与 WebDAV 文件列表、网格/列表/紧凑视图

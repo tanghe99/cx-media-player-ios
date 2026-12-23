@@ -1338,8 +1338,11 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             return
         }
         // WebM/VP9/AV1、MKV、AVI 等容器 iOS 原生播放器不支持，直接交给 VLC 解码，
-        // 由 libVLC 对 WebDAV 发 Range 请求实现 4K 大文件边下边播
-        if requiresVLC(item.name) {
+        // 由 libVLC 对 WebDAV 发 Range 请求实现 4K 大文件边下边播。
+        // SMB / FTP 等非 HTTP 协议也必须交给 libVLC（AVPlayer 与 URLSession 都不支持）
+        let scheme = remote.scheme?.lowercased() ?? ""
+        let nonHTTP = !scheme.isEmpty && scheme != "http" && scheme != "https"
+        if requiresVLC(item.name) || nonHTTP {
             startVLCPlayback(url: remote, headers: item.headers, token: token)
             return
         }
@@ -1422,7 +1425,10 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         guard token == loadToken else { return }
         // VLC 直连失败（如 HTTPS 自签证书、服务器要求特殊鉴权）时，
         // 退回完整下载缓存，再用 VLC 从本地文件解码
-        if let item = currentMediaItem, item.localURL == nil, !downloadFallbackUsed {
+        let itemURL = currentMediaItem?.remoteURL
+        let scheme = itemURL?.scheme?.lowercased() ?? ""
+        let isHTTP = scheme.isEmpty || scheme == "http" || scheme == "https"
+        if let item = currentMediaItem, item.localURL == nil, isHTTP, !downloadFallbackUsed {
             downloadFallbackUsed = true
             showLoadingOverlay(text: "直连失败，正在下载缓存…")
             downloadAndPlay(item, token: token)

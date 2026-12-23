@@ -7,9 +7,9 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         let window = UIWindow(frame: UIScreen.main.bounds)
-        let root = FileBrowserViewController(localDirectory: FileBrowserViewController.documentsDirectory())
+        let root = HomeViewController()
         let navigation = UINavigationController(rootViewController: root)
-        navigation.navigationBar.prefersLargeTitles = false
+        navigation.navigationBar.prefersLargeTitles = true
         window.rootViewController = navigation
         window.makeKeyAndVisible()
         self.window = window

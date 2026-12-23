@@ -25,7 +25,7 @@ jobs:
           echo "build=$BUILD" >> "$GITHUB_OUTPUT"
           echo "App 版本 $VERSION (Build $BUILD)"
 
-      - name: Resolve Swift packages (MobileVLCKit)
+      - name: Resolve Swift packages (MobileVLCKit + AMSMB2)
         run: |
           xcodebuild -resolvePackageDependencies \
             -project CxMediaPlayer.xcodeproj \

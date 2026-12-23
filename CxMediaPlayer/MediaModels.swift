@@ -71,18 +71,24 @@ enum ImageLoader {
         if let url = item.localURL {
             data = try? Data(contentsOf: url)
         } else if let url = item.remoteURL {
-            var request = URLRequest(url: url)
-            for (key, value) in item.headers {
-                request.setValue(value, forHTTPHeaderField: key)
+            let scheme = url.scheme?.lowercased() ?? ""
+            if scheme == "smb" || scheme == "ftp" {
+                // SMB / FTP 不能走 URLSession，改由协议客户端下载到本地缓存
+                data = RemoteEntrySupport.loadData(from: url)
+            } else {
+                var request = URLRequest(url: url)
+                for (key, value) in item.headers {
+                    request.setValue(value, forHTTPHeaderField: key)
+                }
+                let semaphore = DispatchSemaphore(value: 0)
+                var fetched: Data?
+                WebDAVClient.session.dataTask(with: request) { body, _, _ in
+                    fetched = body
+                    semaphore.signal()
+                }.resume()
+                semaphore.wait()
+                data = fetched
             }
-            let semaphore = DispatchSemaphore(value: 0)
-            var fetched: Data?
-            WebDAVClient.session.dataTask(with: request) { body, _, _ in
-                fetched = body
-                semaphore.signal()
-            }.resume()
-            semaphore.wait()
-            data = fetched
         }
         guard let imageData = data else { return nil }
         return downsample(imageData: imageData, maxDimension: max(64, maxDimension))

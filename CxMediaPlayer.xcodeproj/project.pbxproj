@@ -22,6 +22,13 @@
 		A10000000000000000000013 /* VLCPlaybackBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000015 /* VLCPlaybackBackend.swift */; };
 		A10000000000000000000014 /* MobileVLCKit in Frameworks */ = {isa = PBXBuildFile; productRef = L10000000000000000000001 /* MobileVLCKit */; };
 		A10000000000000000000015 /* SlideshowTransition.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000016 /* SlideshowTransition.swift */; };
+		A10000000000000000000016 /* HomeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000017 /* HomeViewController.swift */; };
+		A10000000000000000000017 /* NetworkLocation.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000018 /* NetworkLocation.swift */; };
+		A10000000000000000000018 /* NetworkLocationEditorViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000019 /* NetworkLocationEditorViewController.swift */; };
+		A10000000000000000000019 /* SMBClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000020 /* SMBClient.swift */; };
+		A10000000000000000000020 /* FTPClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000021 /* FTPClient.swift */; };
+		A10000000000000000000021 /* RemoteBrowserViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000022 /* RemoteBrowserViewController.swift */; };
+		A10000000000000000000022 /* AMSMB2 in Frameworks */ = {isa = PBXBuildFile; productRef = L10000000000000000000002 /* AMSMB2 */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -41,6 +48,12 @@
 		B10000000000000000000014 /* WebDAVResourceLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebDAVResourceLoader.swift; sourceTree = "<group>"; };
 		B10000000000000000000015 /* VLCPlaybackBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VLCPlaybackBackend.swift; sourceTree = "<group>"; };
 		B10000000000000000000016 /* SlideshowTransition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SlideshowTransition.swift; sourceTree = "<group>"; };
+		B10000000000000000000017 /* HomeViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeViewController.swift; sourceTree = "<group>"; };
+		B10000000000000000000018 /* NetworkLocation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkLocation.swift; sourceTree = "<group>"; };
+		B10000000000000000000019 /* NetworkLocationEditorViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkLocationEditorViewController.swift; sourceTree = "<group>"; };
+		B10000000000000000000020 /* SMBClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SMBClient.swift; sourceTree = "<group>"; };
+		B10000000000000000000021 /* FTPClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FTPClient.swift; sourceTree = "<group>"; };
+		B10000000000000000000022 /* RemoteBrowserViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteBrowserViewController.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -49,6 +62,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A10000000000000000000014 /* MobileVLCKit in Frameworks */,
+				A10000000000000000000022 /* AMSMB2 in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -78,6 +92,12 @@
 				B10000000000000000000014 /* WebDAVResourceLoader.swift */,
 				B10000000000000000000015 /* VLCPlaybackBackend.swift */,
 				B10000000000000000000016 /* SlideshowTransition.swift */,
+				B10000000000000000000017 /* HomeViewController.swift */,
+				B10000000000000000000018 /* NetworkLocation.swift */,
+				B10000000000000000000019 /* NetworkLocationEditorViewController.swift */,
+				B10000000000000000000020 /* SMBClient.swift */,
+				B10000000000000000000021 /* FTPClient.swift */,
+				B10000000000000000000022 /* RemoteBrowserViewController.swift */,
 				B10000000000000000000011 /* VideoLoader.swift */,
 				B10000000000000000000009 /* Assets.xcassets */,
 				B10000000000000000000007 /* Info.plist */,
@@ -110,6 +130,7 @@
 			);
 			packageProductDependencies = (
 				L10000000000000000000001 /* MobileVLCKit */,
+				L10000000000000000000002 /* AMSMB2 */,
 			);
 			name = CxMediaPlayer;
 			productName = CxMediaPlayer;
@@ -142,6 +163,7 @@
 			mainGroup = D10000000000000000000001;
 			packageReferences = (
 				K10000000000000000000001 /* XCRemoteSwiftPackageReference "MobileVLCKit-SPM-Lite" */,
+				K10000000000000000000002 /* XCRemoteSwiftPackageReference "AMSMB2" */,
 			);
 			productRefGroup = D10000000000000000000003 /* Products */;
 			projectDirPath = "";
@@ -181,6 +203,12 @@
 				A10000000000000000000012 /* WebDAVResourceLoader.swift in Sources */,
 				A10000000000000000000013 /* VLCPlaybackBackend.swift in Sources */,
 				A10000000000000000000015 /* SlideshowTransition.swift in Sources */,
+				A10000000000000000000016 /* HomeViewController.swift in Sources */,
+				A10000000000000000000017 /* NetworkLocation.swift in Sources */,
+				A10000000000000000000018 /* NetworkLocationEditorViewController.swift in Sources */,
+				A10000000000000000000019 /* SMBClient.swift in Sources */,
+				A10000000000000000000020 /* FTPClient.swift in Sources */,
+				A10000000000000000000021 /* RemoteBrowserViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -195,6 +223,14 @@
 				version = 3.7.3;
 			};
 		};
+		K10000000000000000000002 /* XCRemoteSwiftPackageReference "AMSMB2" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/amosavian/AMSMB2";
+			requirement = {
+				kind = exactVersion;
+				version = 3.4.0;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -202,6 +238,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = K10000000000000000000001 /* XCRemoteSwiftPackageReference "MobileVLCKit-SPM-Lite" */;
 			productName = MobileVLCKit;
+		};
+		L10000000000000000000002 /* AMSMB2 */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = K10000000000000000000002 /* XCRemoteSwiftPackageReference "AMSMB2" */;
+			productName = AMSMB2;
 		};
 /* End XCSwiftPackageProductDependency section */
 
@@ -254,7 +295,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 22;
+				CURRENT_PROJECT_VERSION = 23;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = CxMediaPlayer/Info.plist;
@@ -263,7 +304,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 3.1;
+				MARKETING_VERSION = 3.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.alphainventor.cxmediaplayer;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -278,7 +319,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 22;
+				CURRENT_PROJECT_VERSION = 23;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = CxMediaPlayer/Info.plist;
@@ -287,7 +328,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 3.1;
+				MARKETING_VERSION = 3.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.alphainventor.cxmediaplayer;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
