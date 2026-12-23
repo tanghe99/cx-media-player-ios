@@ -56,6 +56,12 @@ final class VLCThumbnailGenerator: NSObject {
         }
     }
 
+    /// 只读磁盘缓存，不发起任何网络/解码任务。
+    /// 滑屏手势需要「立刻有第二画面」，先命中缓存就能同步做出交叉渐变。
+    func cachedThumbnail(remoteURL: URL) -> UIImage? {
+        return cachedImage(key: Self.key(for: remoteURL))
+    }
+
     /// 删除指定远程文件的缩略图缓存（重命名/删除文件后调用）
     func invalidate(remoteURL: URL) {
         let key = Self.key(for: remoteURL)

@@ -34,6 +34,7 @@
 		A10000000000000000000025 /* WebDAVImportViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000024 /* WebDAVImportViewController.swift */; };
 		A10000000000000000000026 /* DeviceProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000025 /* DeviceProfile.swift */; };
 		A10000000000000000000027 /* VLCThumbnailGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000026 /* VLCThumbnailGenerator.swift */; };
+		A10000000000000000000028 /* TransitionCoverLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000027 /* TransitionCoverLoader.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -63,6 +64,7 @@
 		B10000000000000000000024 /* WebDAVImportViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebDAVImportViewController.swift; sourceTree = "<group>"; };
 		B10000000000000000000025 /* DeviceProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceProfile.swift; sourceTree = "<group>"; };
 		B10000000000000000000026 /* VLCThumbnailGenerator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VLCThumbnailGenerator.swift; sourceTree = "<group>"; };
+		B10000000000000000000027 /* TransitionCoverLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransitionCoverLoader.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -125,6 +127,7 @@
 				B10000000000000000000024 /* WebDAVImportViewController.swift */,
 				B10000000000000000000025 /* DeviceProfile.swift */,
 				B10000000000000000000026 /* VLCThumbnailGenerator.swift */,
+				B10000000000000000000027 /* TransitionCoverLoader.swift */,
 				B10000000000000000000011 /* VideoLoader.swift */,
 				B10000000000000000000009 /* Assets.xcassets */,
 				B10000000000000000000007 /* Info.plist */,
@@ -241,6 +244,7 @@
 				A10000000000000000000025 /* WebDAVImportViewController.swift in Sources */,
 				A10000000000000000000026 /* DeviceProfile.swift in Sources */,
 				A10000000000000000000027 /* VLCThumbnailGenerator.swift in Sources */,
+				A10000000000000000000028 /* TransitionCoverLoader.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -327,7 +331,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 30;
+				CURRENT_PROJECT_VERSION = 31;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = CxMediaPlayer/Info.plist;
@@ -336,7 +340,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 3.9;
+				MARKETING_VERSION = 4.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.alphainventor.cxmediaplayer;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -351,7 +355,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 30;
+				CURRENT_PROJECT_VERSION = 31;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = CxMediaPlayer/Info.plist;
@@ -360,7 +364,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 3.9;
+				MARKETING_VERSION = 4.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.alphainventor.cxmediaplayer;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

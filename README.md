@@ -39,7 +39,8 @@
   - 循环播放、随机播放；
   - 只遍历图片项，混合目录中会自动跳过视频；
   - 图片切换效果（设置页「切换效果」可选）：左右滑动（默认）、渐变淡入、黑场淡出、缩放淡入、翻转、上下推入、滑屏渐变（双画面）；
-  - 滑屏双 view 渐变：播放页在 `imageView` 之上叠加 `nextImageView`，幻灯片模式左右滑时预解码相邻图片，按手指位移实时设置第二画面 `alpha`（0→1）与轻微横向滑入，旧画面轻微变暗；松手达阈值补完渐变后直接提交已解码图片（不二次加载、不闪黑），未达阈值回弹。选择「滑屏渐变（双画面）」自动切换时同样走两个 view 交叉淡入；
+  - 滑屏双 view 渐变：播放页在 `imageView` 之上叠加 `nextImageView`，按手指位移实时设置第二画面 `alpha`（0→1）与沿滑屏轴的轻微滑入，旧画面轻微变暗；松手达阈值补完渐变后直接提交，未达阈值一起回弹。
+  - **上下滑双 view 丝滑切换（照片 + 视频）**：普通模式上下滑切换素材时同样走双 view 交叉渐变（`dualFadeVertical` 把滑入方向改为 Y 轴，跟手位移压到 0.55）；图片预解码原图，视频用 `TransitionCoverLoader` 取首帧封面（先命中 `VLCThumbnailGenerator` 磁盘缓存同步上屏，未命中则后台走 ResourceLoader 抽帧 → VLC 快照兜底）。松手提交视频时封面继续盖住播放器，等 `hideLoadingOverlay()` 表示真正出帧再淡出，另有 1.2 秒兜底，避免黑屏/转圈；封面拿不到时回退原有位移动画。选择「滑屏渐变（双画面）」自动切换时同样走两个 view 交叉淡入；
   - 设置保存在 `UserDefaults`，key 与 Android 原版一致（`slideshow_interval` / `slideshow_repeat` / `slideshow_shuffle`），切换效果为 `slideshow_transition`。
 - WebDAV 远程图片/视频直接流式加载（带 Basic Auth 头），无需先下载到本地。
 
@@ -125,7 +126,8 @@ CxMediaPlayer-iOS/
 │  ├─ VLCPlaybackBackend.swift            // VLC 解码后端（WebM/MKV/AVI/4K，WebDAV Range 边下边播、进度/倍速/音量/填充）
 │  ├─ LocalStreamProxy.swift               // 本地回环 HTTP 代理：用 URLSession 转发 Range/鉴权/自签证书，VLC 只连 127.0.0.1
 │  ├─ VideoLoader.swift                  // 远程视频下载缓存与进度回调（直连失败时兜底）
-│  ├─ MediaPlayerViewController.swift    // 播放页：顶部返回/标题/更多（直达幻灯片设置）、底部进度+两排功能键，自动隐藏、双指缩放/放大拖动、亮度音量显示条、三态循环、幻灯片、双 view 滑屏渐变
+│  ├─ MediaPlayerViewController.swift    // 播放页：顶部返回/标题/更多（直达幻灯片设置）、底部进度+两排功能键，自动隐藏、双指缩放/放大拖动、亮度音量显示条、三态循环、幻灯片、上下/左右滑双 view 渐变（照片+视频）
+│  ├─ TransitionCoverLoader.swift         // 滑屏第二画面封面：图片解码、视频首帧（磁盘缓存快路径 → ResourceLoader 抽帧 → VLC 快照兜底）
 │  ├─ SlideshowOptionsViewController.swift  // 幻灯片设置（间隔/循环/随机/切换效果/停止）
 │  ├─ SlideshowTransition.swift               // 切换效果枚举与持久化
 │  └─ Info.plist
