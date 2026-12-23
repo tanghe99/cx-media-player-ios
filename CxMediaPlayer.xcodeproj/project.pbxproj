@@ -29,6 +29,7 @@
 		A10000000000000000000020 /* FTPClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000021 /* FTPClient.swift */; };
 		A10000000000000000000021 /* RemoteBrowserViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000022 /* RemoteBrowserViewController.swift */; };
 		A10000000000000000000022 /* AMSMB2 in Frameworks */ = {isa = PBXBuildFile; productRef = L10000000000000000000002 /* AMSMB2 */; };
+		A10000000000000000000023 /* AMSMB2 in Embed Frameworks */ = {isa = PBXBuildFile; productRef = L10000000000000000000002 /* AMSMB2 */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -55,6 +56,20 @@
 		B10000000000000000000021 /* FTPClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FTPClient.swift; sourceTree = "<group>"; };
 		B10000000000000000000022 /* RemoteBrowserViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteBrowserViewController.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		F10000000000000000000004 /* Embed Frameworks */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			files = (
+				A10000000000000000000023 /* AMSMB2 in Embed Frameworks */,
+			);
+			name = "Embed Frameworks";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		F10000000000000000000002 /* Frameworks */ = {
@@ -123,6 +138,7 @@
 				F10000000000000000000001 /* Sources */,
 				F10000000000000000000002 /* Frameworks */,
 				F10000000000000000000003 /* Resources */,
+				F10000000000000000000004 /* Embed Frameworks */,
 			);
 			buildRules = (
 			);
