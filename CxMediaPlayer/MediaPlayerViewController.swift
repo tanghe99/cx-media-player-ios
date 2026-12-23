@@ -96,6 +96,11 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     private var streamingRemote = false
     private var currentMediaItem: MediaItem?
 
+    // MARK: VLC 解码（WebM/MKV/AVI/4K 高码率等 AVFoundation 不支持的格式）
+    private var vlc: VLCPlaybackBackend?
+    private var vlcMode = false
+    private var vlcFallbackUsed = false
+
     // MARK: Controls auto-hide
     private var controlsVisible = true
     private var controlsHideTimer: Timer?
@@ -190,6 +195,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         playerLayer?.frame = playerContainer.bounds
+        vlc?.layout()
         topGradient.frame = topBar.bounds
         bottomGradient.frame = bottomPanel.bounds
     }
@@ -202,6 +208,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         view.addSubview(stageView)
 
         playerContainer.backgroundColor = .black
+        playerContainer.clipsToBounds = true
         playerContainer.translatesAutoresizingMaskIntoConstraints = false
         stageView.addSubview(playerContainer)
 
@@ -648,7 +655,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             imageView.layer.removeAllAnimations()
             playerContainer.layer.removeAllAnimations()
             panStartBrightness = currentBrightness()
-            panStartVolume = player?.volume ?? lastVolume
+            panStartVolume = vlcMode ? (vlc?.volume ?? lastVolume) : (player?.volume ?? lastVolume)
             panStartTranslation = zoomTranslation
             if isZoomedContent {
                 panMode = .zoomPan
@@ -719,6 +726,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
                 let value = max(0, min(1, panStartVolume + delta))
                 lastVolume = value
                 player?.volume = value
+                vlc?.volume = value
                 showLevelHUD(symbol: "speaker.wave.2.fill",
                              title: String(format: "音量 %d%%", Int((value * 100).rounded())),
                              value: CGFloat(value))
@@ -921,6 +929,20 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         return items.indices.contains(currentIndex) && items[currentIndex].kind == .video
     }
 
+    private var isActivelyPlaying: Bool {
+        return vlcMode ? (vlc?.isPlaying ?? false) : (player?.timeControlStatus == .playing)
+    }
+
+    /// AVFoundation 不支持（或大码率下表现差）的容器，直接用 VLC 解码
+    private static let vlcOnlyExtensions: Set<String> = [
+        "webm", "mkv", "avi", "flv", "wmv", "rm", "rmvb", "asf", "vob", "ogv",
+        "f4v", "ts", "m2ts", "mts", "mpg", "mpeg", "divx", "m2v", "hevc"
+    ]
+
+    private func requiresVLC(_ name: String) -> Bool {
+        return Self.vlcOnlyExtensions.contains((name as NSString).pathExtension.lowercased())
+    }
+
     private func setControlsVisible(_ visible: Bool, animated: Bool) {
         if controlsVisible == visible && controlsContainer.isHidden == !visible && controlsContainer.alpha == (visible ? 1 : 0) {
             if visible {
@@ -965,7 +987,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         cancelAutoHide()
         guard controlsVisible, !isScrubbing else { return }
         if isCurrentItemVideo {
-            guard player?.timeControlStatus == .playing else { return }
+            guard isActivelyPlaying else { return }
         }
         // 播放期间（图片浏览同样适用）控制菜单只短暂显示 2 秒后自动隐藏，单击屏幕再重新显示 2 秒
         controlsHideTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: false) { [weak self] _ in
@@ -994,7 +1016,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     }
 
     private func updatePlayPauseIcon() {
-        let playing = player?.timeControlStatus == .playing
+        let playing = vlcMode ? (vlc?.isPlaying ?? false) : (player?.timeControlStatus == .playing)
         let symbol = playing ? "pause.fill" : "play.fill"
         let config = UIImage.SymbolConfiguration(pointSize: 20, weight: .bold)
         playPauseButton.setImage(UIImage(systemName: symbol, withConfiguration: config), for: .normal)
@@ -1047,6 +1069,18 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     // MARK: - Playback controls
 
     @objc private func playPauseTapped() {
+        if vlcMode, let vlc = vlc {
+            if vlc.isPlaying {
+                vlc.pause()
+            } else if vlc.hasEnded {
+                vlc.replay()
+            } else {
+                vlc.play()
+            }
+            updatePlayPauseIcon()
+            scheduleAutoHide()
+            return
+        }
         guard let player = player else { return }
         if player.timeControlStatus == .playing {
             player.pause()
@@ -1086,6 +1120,10 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     }
 
     private func seek(by delta: Double) {
+        if vlcMode {
+            vlc?.seek(by: delta)
+            return
+        }
         guard let player = player, let item = player.currentItem else { return }
         var target = player.currentTime().seconds + delta
         if !target.isFinite { target = 0 }
@@ -1131,6 +1169,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         videoFillMode.toggle()
         UserDefaults.standard.set(videoFillMode, forKey: "video_fill_mode")
         playerLayer?.videoGravity = videoFillMode ? .resizeAspectFill : .resizeAspect
+        vlc?.setFill(videoFillMode)
         updateFunctionButtons()
         scheduleAutoHide()
     }
@@ -1158,6 +1197,12 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     }
 
     @objc private func sliderValueChanged(_ sender: UISlider) {
+        if vlcMode, isCurrentItemVideo {
+            let fraction = Double(sender.value)
+            positionLabel.text = formatTime(fraction * (vlc?.durationSeconds ?? 0))
+            vlc?.seek(toFraction: fraction)
+            return
+        }
         guard isCurrentItemVideo, let player = player, let item = player.currentItem else { return }
         let total = item.duration.seconds
         guard total.isFinite, total > 0 else { return }
@@ -1172,7 +1217,21 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         scheduleAutoHide()
     }
 
-    private func updateProgress(time: CMTime) {
+    private func updateProgress(time: CMTime, total: Double? = nil) {
+        if let total = total {
+            // VLC 后端自行给出当前时间与总时长
+            guard isCurrentItemVideo, vlcMode else { return }
+            var current = time.seconds
+            if !current.isFinite || current < 0 { current = 0 }
+            let duration = (total.isFinite && total > 0) ? total : 0
+            if duration > 0 { current = min(current, duration) }
+            if !isScrubbing {
+                progressSlider.value = duration > 0 ? Float(current / duration) : 0
+                positionLabel.text = formatTime(current)
+            }
+            durationLabel.text = duration > 0 ? formatTime(duration) : "--:--"
+            return
+        }
         guard isCurrentItemVideo, let item = player?.currentItem else { return }
         let totalRaw = item.duration.seconds
         let total = (totalRaw.isFinite && totalRaw > 0) ? totalRaw : 0
@@ -1216,6 +1275,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
 
         releasePlayer()
         streamingRemote = false
+        vlcFallbackUsed = false
         resourceLoader?.cancelAll()
         resourceLoader = nil
         hideLoadingOverlay()
@@ -1255,21 +1315,101 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     private func playVideo(_ item: MediaItem) {
         let token = loadToken
         if let local = item.localURL {
-            startPlayback(url: local, token: token)
+            if requiresVLC(item.name) {
+                startVLCPlayback(url: local, headers: [:], token: token)
+            } else {
+                startPlayback(url: local, token: token)
+            }
             return
         }
         guard let remote = item.remoteURL else {
             showPlaybackError("无效的视频地址")
             return
         }
+        // WebM/VP9/AV1、MKV、AVI 等容器 iOS 原生播放器不支持，直接交给 VLC 解码，
+        // 由 libVLC 对 WebDAV 发 Range 请求实现 4K 大文件边下边播
+        if requiresVLC(item.name) {
+            startVLCPlayback(url: remote, headers: item.headers, token: token)
+            return
+        }
         // 优先边下边播：AVAssetResourceLoader 代发携带鉴权/允许自签证书的 Range 请求，
-        // 无需等待整段视频下载完成，打开即可播放；失败时再降级为下载缓存后播放
+        // 无需等待整段视频下载完成，打开即可播放；失败时自动切 VLC 解码
         showLoadingOverlay(text: "正在缓冲视频…")
         if let (asset, loader) = WebDAVResourceLoader.makeAsset(remoteURL: remote, headers: item.headers) {
             resourceLoader = loader
             startStreamingPlayback(asset: asset, token: token)
         } else {
+            startVLCPlayback(url: remote, headers: item.headers, token: token)
+        }
+    }
+
+    // MARK: - VLC playback
+
+    private func startVLCPlayback(url: URL, headers: [String: String], token: Int) {
+        guard token == loadToken else { return }
+        releasePlayer()
+        resourceLoader?.cancelAll()
+        resourceLoader = nil
+        streamingRemote = false
+
+        let backend = VLCPlaybackBackend(url: url, headers: headers)
+        vlc = backend
+        vlcMode = true
+        backend.videoView.frame = playerContainer.bounds
+        backend.videoView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        playerContainer.addSubview(backend.videoView)
+        playerContainer.isHidden = false
+        backend.volume = lastVolume
+        backend.rate = playbackSpeed
+        backend.setFill(videoFillMode)
+
+        backend.onReady = { [weak self] in
+            guard let self = self, self.loadToken == token else { return }
+            self.hideLoadingOverlay()
+            self.updatePlayPauseIcon()
+            if self.controlsVisible { self.scheduleAutoHide() }
+        }
+        backend.onProgress = { [weak self] current, duration in
+            guard let self = self, self.loadToken == token else { return }
+            self.updateProgress(time: CMTime(seconds: current, preferredTimescale: 600),
+                                total: duration)
+        }
+        backend.onPlayingChanged = { [weak self] playing in
+            guard let self = self, self.loadToken == token else { return }
+            self.updatePlayPauseIcon()
+            if playing {
+                if self.controlsVisible { self.scheduleAutoHide() }
+            } else {
+                self.cancelAutoHide()
+                if !self.controlsVisible && !self.isScrubbing {
+                    self.setControlsVisible(true, animated: true)
+                }
+            }
+        }
+        backend.onEnded = { [weak self] in
+            guard let self = self, self.loadToken == token else { return }
+            self.handlePlaybackDidEnd()
+        }
+        backend.onFailure = { [weak self] message in
+            guard let self = self, self.loadToken == token else { return }
+            self.handleVLCFailure(message, token: token)
+        }
+
+        showLoadingOverlay(text: "正在缓冲视频…")
+        updatePlayPauseIcon()
+        updateFunctionButtons()
+        updateProgress(time: .zero)
+        backend.play()
+    }
+
+    private func handleVLCFailure(_ message: String, token: Int) {
+        guard token == loadToken else { return }
+        // VLC 直连失败（如 HTTPS 自签证书、服务器要求特殊鉴权）时，
+        // 退回完整下载缓存，再用 VLC 从本地文件解码
+        if let item = currentMediaItem, item.localURL == nil {
             downloadAndPlay(item, token: token)
+        } else {
+            showPlaybackError(message)
         }
     }
 
@@ -1286,13 +1426,9 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
                 case .readyToPlay:
                     self.hideLoadingOverlay()
                 case .failed:
-                    if self.streamingRemote {
-                        // 流式播放失败（如服务器不支持 Range），降级为完整下载缓存后播放
-                        self.downloadAndPlayCurrentItem(token: token)
-                    } else {
-                        self.player?.pause()
-                        self.showPlaybackError(self.playbackErrorMessage(item.error))
-                    }
+                    // 原生解码失败（4K HEVC/编码/容器不支持、服务器不支持 Range 等）
+                    // 优先切 VLC 解码，避免为 4K 大文件做整段下载
+                    self.handleAVPlaybackFailure(item.error, token: token)
                 default:
                     break
                 }
@@ -1301,13 +1437,23 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         attachPlayer(playerItem: playerItem)
     }
 
-    private func downloadAndPlayCurrentItem(token: Int) {
-        guard let item = currentMediaItem else { return }
-        streamingRemote = false
-        releasePlayer()
-        resourceLoader?.cancelAll()
-        resourceLoader = nil
-        downloadAndPlay(item, token: token)
+    private func handleAVPlaybackFailure(_ error: Error?, token: Int) {
+        guard token == loadToken else { return }
+        if !vlcFallbackUsed, let item = currentMediaItem {
+            vlcFallbackUsed = true
+            streamingRemote = false
+            releasePlayer()
+            resourceLoader?.cancelAll()
+            resourceLoader = nil
+            if let remote = item.remoteURL {
+                startVLCPlayback(url: remote, headers: item.headers, token: token)
+            } else if let local = item.localURL {
+                startVLCPlayback(url: local, headers: [:], token: token)
+            }
+        } else {
+            player?.pause()
+            showPlaybackError(playbackErrorMessage(error))
+        }
     }
 
     private func downloadAndPlay(_ item: MediaItem, token: Int) {
@@ -1321,7 +1467,11 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             switch result {
             case .success(let url):
                 self.hideLoadingOverlay()
-                self.startPlayback(url: url, token: token)
+                if self.requiresVLC(item.name) || self.vlcFallbackUsed {
+                    self.startVLCPlayback(url: url, headers: [:], token: token)
+                } else {
+                    self.startPlayback(url: url, token: token)
+                }
             case .failure(let message):
                 self.showPlaybackError(message)
             }
@@ -1360,6 +1510,10 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
 
     private func startPlayback(url: URL, token: Int) {
         guard token == loadToken else { return }
+        if requiresVLC(url.lastPathComponent) {
+            startVLCPlayback(url: url, headers: [:], token: token)
+            return
+        }
         streamingRemote = false
         let asset = AVURLAsset(url: url)
         let playerItem = AVPlayerItem(asset: asset)
@@ -1369,8 +1523,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
                 if item.status == .readyToPlay {
                     self.hideLoadingOverlay()
                 } else if item.status == .failed {
-                    self.player?.pause()
-                    self.showPlaybackError(self.playbackErrorMessage(item.error))
+                    self.handleAVPlaybackFailure(item.error, token: token)
                 }
             }
         }
@@ -1411,38 +1564,48 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         }
         endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: playerItem, queue: .main) { [weak self] _ in
-                guard let self = self, let player = self.player else { return }
-                if self.repeatMode == .one {
-                    self.replayCurrent(player: player)
-                } else if self.videoShuffle, self.items.count > 1 {
-                    let candidates = self.items.indices.filter { $0 != self.currentIndex }
-                    if let target = candidates.randomElement() {
-                        let direction: CGFloat = target > self.currentIndex ? -1 : 1
-                        self.switchTo(target, direction: direction)
-                    } else {
-                        self.updatePlayPauseIcon()
-                        self.setControlsVisible(true, animated: true)
-                    }
-                } else if self.repeatMode == .all {
-                    if self.items.count > 1 {
-                        let target = self.currentIndex + 1 < self.items.count ? self.currentIndex + 1 : 0
-                        self.switchTo(target, direction: -1)
-                    } else {
-                        self.replayCurrent(player: player)
-                    }
-                } else if self.currentIndex < self.items.count - 1 {
-                    // 顺序播放：按列表顺序播放下一个，最后一个播放结束停止
-                    self.switchTo(self.currentIndex + 1, direction: -1)
-                } else {
-                    self.updatePlayPauseIcon()
-                    self.setControlsVisible(true, animated: true)
-                }
+                self?.handlePlaybackDidEnd()
         }
 
         if playbackSpeed == 1.0 {
             newPlayer.play()
         } else {
             newPlayer.playImmediately(atRate: playbackSpeed)
+        }
+    }
+
+    /// 播放结束后的统一处理（原生播放器与 VLC 后端共用循环/随机/顺序逻辑）
+    private func handlePlaybackDidEnd() {
+        if repeatMode == .one {
+            if vlcMode {
+                vlc?.replay()
+            } else if let player = player {
+                replayCurrent(player: player)
+            }
+        } else if videoShuffle, items.count > 1 {
+            let candidates = items.indices.filter { $0 != currentIndex }
+            if let target = candidates.randomElement() {
+                let direction: CGFloat = target > currentIndex ? -1 : 1
+                switchTo(target, direction: direction)
+            } else {
+                updatePlayPauseIcon()
+                setControlsVisible(true, animated: true)
+            }
+        } else if repeatMode == .all {
+            if items.count > 1 {
+                let target = currentIndex + 1 < items.count ? currentIndex + 1 : 0
+                switchTo(target, direction: -1)
+            } else if vlcMode {
+                vlc?.replay()
+            } else if let player = player {
+                replayCurrent(player: player)
+            }
+        } else if currentIndex < items.count - 1 {
+            // 顺序播放：按列表顺序播放下一个，最后一个播放结束停止
+            switchTo(currentIndex + 1, direction: -1)
+        } else {
+            updatePlayPauseIcon()
+            setControlsVisible(true, animated: true)
         }
     }
 
@@ -1475,6 +1638,10 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         player = nil
         playerLayer?.removeFromSuperlayer()
         playerLayer = nil
+        vlc?.stop()
+        vlc?.videoView.removeFromSuperview()
+        vlc = nil
+        vlcMode = false
         playerContainer.isHidden = true
     }
 
@@ -1537,6 +1704,9 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         updateFunctionButtons()
         if let player = player, player.timeControlStatus == .playing {
             player.rate = playbackSpeed
+        }
+        if let vlc = vlc, vlc.isPlaying {
+            vlc.rate = playbackSpeed
         }
         scheduleAutoHide()
     }

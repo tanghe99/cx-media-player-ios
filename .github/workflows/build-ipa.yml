@@ -15,6 +15,14 @@ jobs:
       - name: Show Xcode version
         run: xcodebuild -version
 
+      - name: Resolve Swift packages (MobileVLCKit)
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -project CxMediaPlayer.xcodeproj \
+            -scheme CxMediaPlayer \
+            -configuration Release \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages"
+
       - name: Build unsigned archive
         run: |
           xcodebuild \
@@ -24,6 +32,7 @@ jobs:
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/CxMediaPlayer.xcarchive" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
             archive \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \

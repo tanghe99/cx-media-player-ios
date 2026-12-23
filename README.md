@@ -1,6 +1,6 @@
 # Cx Media Player（iOS / iPadOS）
 
-这是按 Android 改动版功能重写的原生 iOS 工程，使用 UIKit + AVFoundation，无第三方依赖、无 Storyboard。工程可以在 iPhone 和 iPad 上运行（`TARGETED_DEVICE_FAMILY = 1,2`，最低 iOS 14.0）。
+这是按 Android 改动版功能重写的原生 iOS 工程，使用 UIKit + AVFoundation，并通过 Swift Package 接入 MobileVLCKit（VLC 解码引擎）以兼容 WebM/MKV/AVI 等格式；无 Storyboard。工程可以在 iPhone 和 iPad 上运行（`TARGETED_DEVICE_FAMILY = 1,2`，最低 iOS 14.0）。
 
 > 说明：APK 无法直接转换成 IPA，本工程是功能对应的 iOS 原生实现，不是原 APK 的二进制转换。
 
@@ -16,7 +16,7 @@
   - 单视图实现，避免多播放器实例卡顿。
 - 图片交互：双指缩放（1x–3x，缩放时禁用翻页手势，缩放退出后恢复）。
 - 亮度/音量：屏幕上半区左右滑动调亮度，下半区左右滑动调音量（不再与上下翻页冲突）。
-- 视频播放：AVPlayer 硬解，支持 `.mp4/.mov/.m4v` 等，HEVC/H.265 由系统硬解（取决于设备是否支持）；视频右下角可切换 `1x / 1.5x / 2x`。
+- 视频播放：`.mp4/.mov/.m4v` 等由 AVPlayer 硬解；WebDAV 上的 4K WebM/VP9/AV1、MKV、AVI、HEVC 10-bit 等由 VLC 解码引擎边下边播（libVLC 直接发 Range 请求，Basic 鉴权写入 URL、允许自签证书）；原生解码失败会自动切 VLC，VLC 直连失败再退回完整下载缓存。右下角可切换 `1x / 1.5x / 2x`。
 - 图片覆盖层：全屏显示并自带左上角返回按钮；右上角为幻灯片按钮。
 - 幻灯片播放：
   - 2s / 3s / 4s / 5s / 10s / 15s 间隔；
@@ -33,7 +33,7 @@
 
 ## 在 Mac 上编译
 
-1. 用 Xcode 15 或更高版本打开 `CxMediaPlayer.xcodeproj`。
+1. 用 Xcode 15 或更高版本打开 `CxMediaPlayer.xcodeproj`；首次打开需联网解析 Swift Package（MobileVLCKit xcframework 约 215MB）。
 2. 选中 `CxMediaPlayer` target → Signing & Capabilities，选择你的 Team 并修改 Bundle Identifier（默认 `com.alphainventor.cxmediaplayer`）。
 3. 连接 iPhone/iPad 运行，或选择 Archive 导出 IPA/TestFlight。
 
@@ -83,8 +83,9 @@ CxMediaPlayer-iOS/
 │  ├─ WebDAVConnectViewController.swift  // WebDAV 连接表单（主机/端口/协议/账号）
 │  ├─ WebDAVAccountsViewController.swift // 已保存的 WebDAV 账户
 │  ├─ WebDAVResourceLoader.swift         // AVAssetResourceLoader 边下边播（鉴权/分块 Range/自签证书/UTI，支持 4K 大文件）
-│  ├─ VideoLoader.swift                  // 远程视频下载缓存与进度回调（流式播放失败时兜底）
-│  ├─ MediaPlayerViewController.swift    // 播放页：顶部返回/标题/更多（直达幻灯片设置）、右侧锁定与收起、底部进度+两排功能键，自动隐藏、双指缩放/放大拖动、亮度音量显示条、三态循环、幻灯片
+│  ├─ VLCPlaybackBackend.swift            // VLC 解码后端（WebM/MKV/AVI/4K，WebDAV Range 边下边播、进度/倍速/音量/填充）
+│  ├─ VideoLoader.swift                  // 远程视频下载缓存与进度回调（直连失败时兜底）
+│  ├─ MediaPlayerViewController.swift    // 播放页：顶部返回/标题/更多（直达幻灯片设置）、底部进度+两排功能键，自动隐藏、双指缩放/放大拖动、亮度音量显示条、三态循环、幻灯片
 │  ├─ SlideshowOptionsViewController.swift
 │  └─ Info.plist
 ├─ .github/workflows/build-ipa.yml
