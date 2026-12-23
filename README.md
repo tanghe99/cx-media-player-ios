@@ -7,7 +7,7 @@
 ## 已实现功能（与 Android 版对应）
 
 - 首页位置分区：启动后先进入「我的媒体」首页，分四区展示位置入口：
-  - **导入**：把本机照片与视频导入到已保存 WebDAV 账户的指定文件夹。可用系统相册选择器（PHPicker，无需相册权限）或文件 App 多选，逐级选目标目录后串行 PUT 上传，显示文件名与进度；同名文件自动改名避免覆盖，自签证书与 Basic 鉴权复用已验证的会话。导入流程中可在任意层级新建文件夹：导航栏 `folder.badge.plus` 或 `+` 菜单里的「新建文件夹」，用 `MKCOL` 创建（校验空名、`/`、反斜杠与同名冲突），创建成功后自动进入新文件夹，直接点 `+` 即可导入。
+  - **导入**：把本机照片与视频导入到已保存 WebDAV 账户的指定文件夹。可用系统相册选择器（PHPicker，无需相册权限）或文件 App 多选，逐级选目标目录后串行 PUT 上传，显示文件名与进度；同名文件自动改名避免覆盖，自签证书与 Basic 鉴权复用已验证的会话。导入流程中可在任意层级新建文件夹：导航栏 `folder.badge.plus` 或 `+` 菜单里的「新建文件夹」，用 `MKCOL` 创建（校验空名、`/`、反斜杠与同名冲突），创建成功后自动进入新文件夹，直接点 `+` 即可导入。相册选择器与文件 App 选择器均以 `modalPresentationStyle = .fullScreen` 全屏呈现；导入页关闭 `largeTitleDisplayMode`，表格行高 52、字体 16/12、SF Symbol 固定 21pt，不跟随系统文字大小被放大。
   - **WebDAV 账户**：直接列出已保存账户的名称与地址，点击即进入该账户根目录；右上角 + 可新增，左滑可编辑/删除。
   - **其他网盘**：SMB 共享、FTP 位置的名称与地址，点击进入目录浏览；SMB 未填共享名时先自动列出服务器上的共享。
   - **本机与系统目录**：App 文档目录，以及通过系统文件选择器打开 iCloud Drive / 我的 iPhone / 其他 App 文件夹。
@@ -40,7 +40,7 @@
   - 只遍历图片项，混合目录中会自动跳过视频；
   - 图片切换效果（设置页「切换效果」可选）：左右滑动（默认）、渐变淡入、黑场淡出、缩放淡入、翻转、上下推入、滑屏渐变（双画面）；
   - 幻灯片左右滑双 view 渐变：播放页在 `imageView` 之上叠加 `nextImageView`，按手指位移实时设置第二画面 `alpha`（0→1）与轻微横向滑入，旧画面轻微变暗；松手达阈值补完渐变后直接提交，未达阈值一起回弹。选择「滑屏渐变（双画面）」自动切换时同样走两个 view 交叉淡入。
-  - **抖音式上下刷（照片 + 视频）**：普通模式上下滑是整屏分页吸附，不是淡入淡出。`nextImageView` 固定在当前画面下方/上方整整一屏处（`dualFadePaging`），整个 `stageView` 随手指 1:1 位移，两个画面无缝推入推出；松手按 `height * 0.12` 位移或 600 速度阈值以 0.26s 吸附到下一整屏，未达标回弹，首/末条用 0.3 橡胶阻尼。进入素材即后台预取前后两条画面（`neighborCovers`），图片预解码原图，视频用 `TransitionCoverLoader` 取首帧封面（预取缓存 → `VLCThumbnailGenerator` 磁盘缓存 → ResourceLoader 抽帧 → VLC 快照兜底）。提交视频时封面继续盖住播放器，等 `hideLoadingOverlay()` 表示真正出帧再淡出，另有 1.2 秒兜底，避免黑屏/转圈；封面始终拿不到时回退原有位移动画。
+  - **抖音式上下刷（照片 + 视频）**：普通模式上下滑是整屏分页吸附，不是淡入淡出。`nextImageView` 固定在当前画面下方/上方整整一屏处（`dualFadePaging`），整个 `stageView` 随手指 1:1 位移，两个画面无缝推入推出；松手按 `height * 0.12` 位移或 600 速度阈值以 0.26s 吸附到下一整屏，未达标回弹，首/末条用 0.3 橡胶阻尼。进入素材即后台预取前后两条画面（`neighborCovers`），图片预解码原图，视频用 `TransitionCoverLoader` 取首帧封面（预取缓存 → `VLCThumbnailGenerator` 磁盘缓存 → ResourceLoader 抽帧 → VLC 快照兜底）。提交视频时封面在 `showItem` 起播前就盖上，`showLoadingOverlay` 在封面展示期间不显示转圈，等 `hideLoadingOverlay()` 表示真正出帧再淡出（15 秒仍未出帧才恢复缓冲提示），实现「封面直接变画面」；滑动方向确定时还会用 `LocalStreamProxy.warmUp` 预连接下一条视频的 DNS/TLS/首个 Range（不切换代理目标、不断开当前播放）。封面始终拿不到时回退原有位移动画。
   - 设置保存在 `UserDefaults`，key 与 Android 原版一致（`slideshow_interval` / `slideshow_repeat` / `slideshow_shuffle`），切换效果为 `slideshow_transition`。
 - WebDAV 远程图片/视频直接流式加载（带 Basic Auth 头），无需先下载到本地。
 

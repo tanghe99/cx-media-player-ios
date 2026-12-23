@@ -16,6 +16,14 @@ final class LocalStreamProxy {
     private var handlers: [ObjectIdentifier: ProxyConnection] = [:]
     private var waiting: [(@Sendable (URL?) -> Void)] = []
 
+    /// 只做 DNS/TCP/TLS 预连接（首个 Range 探测），不切换代理目标、不断开当前播放的转发。
+    /// 抖音式滑屏在手指确定方向时即可对下一个 4K 视频调用，缩短起播等待。
+    func warmUp(remoteURL: URL, headers: [String: String]) {
+        queue.async {
+            ProxySession.shared.warmUp(remoteURL: remoteURL, headers: headers)
+        }
+    }
+
     /// 启动（或复用）代理并返回本地地址；回调在主线程
     func prepare(remoteURL: URL, headers: [String: String], completion: @escaping (URL?) -> Void) {
         queue.async {

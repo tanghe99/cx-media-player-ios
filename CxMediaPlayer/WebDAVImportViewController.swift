@@ -43,7 +43,10 @@ final class WebDAVImportViewController: UITableViewController, PHPickerViewContr
     override func viewDidLoad() {
         super.viewDidLoad()
         if client == nil { title = "选择 WebDAV 账户" }
-        tableView.rowHeight = 58
+        // 首页开了 prefersLargeTitles，导入页不要继承大标题；字体与图标固定尺寸，
+        // 避免跟随系统「文字大小」设置被放大
+        navigationItem.largeTitleDisplayMode = .never
+        tableView.rowHeight = 52
         refreshControl = UIRefreshControl()
         refreshControl?.addTarget(self, action: #selector(reload), for: .valueChanged)
         if client != nil {
@@ -116,6 +119,10 @@ final class WebDAVImportViewController: UITableViewController, PHPickerViewContr
         let selection = UIView()
         selection.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.12)
         cell.selectedBackgroundView = selection
+        cell.textLabel?.font = .systemFont(ofSize: 16, weight: .medium)
+        cell.detailTextLabel?.font = .systemFont(ofSize: 12)
+        cell.detailTextLabel?.textColor = .secondaryLabel
+        let symbol = UIImage.SymbolConfiguration(pointSize: 21, weight: .regular)
         if client == nil {
             if accounts.indices.contains(indexPath.row) {
                 let item = accounts[indexPath.row]
@@ -123,7 +130,7 @@ final class WebDAVImportViewController: UITableViewController, PHPickerViewContr
                 var address = "\(item.useHTTPS ? "https" : "http")://\(item.host)"
                 if !item.port.isEmpty { address += ":\(item.port)" }
                 cell.detailTextLabel?.text = address
-                cell.imageView?.image = UIImage(systemName: "externaldrive.connected.to.line.below")
+                cell.imageView?.image = UIImage(systemName: "externaldrive.connected.to.line.below", withConfiguration: symbol)
                 cell.accessoryType = .disclosureIndicator
             } else {
                 placeholder(cell, "还没有 WebDAV 账户，请先到首页添加")
@@ -132,7 +139,7 @@ final class WebDAVImportViewController: UITableViewController, PHPickerViewContr
             let entry = directories[indexPath.row]
             cell.textLabel?.text = entry.name
             cell.detailTextLabel?.text = "文件夹"
-            cell.imageView?.image = UIImage(systemName: "folder.fill")
+            cell.imageView?.image = UIImage(systemName: "folder.fill", withConfiguration: symbol)
             cell.imageView?.tintColor = .systemBlue
             cell.accessoryType = .disclosureIndicator
         } else {
@@ -144,9 +151,9 @@ final class WebDAVImportViewController: UITableViewController, PHPickerViewContr
     private func placeholder(_ cell: UITableViewCell, _ text: String) {
         cell.textLabel?.text = text
         cell.textLabel?.numberOfLines = 2
-        cell.textLabel?.font = .systemFont(ofSize: 14)
+        cell.textLabel?.font = .systemFont(ofSize: 13)
         cell.textLabel?.textColor = .secondaryLabel
-        cell.imageView?.image = UIImage(systemName: "info.circle")
+        cell.imageView?.image = UIImage(systemName: "info.circle", withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .regular))
         cell.accessoryType = .none
     }
 
@@ -246,6 +253,7 @@ final class WebDAVImportViewController: UITableViewController, PHPickerViewContr
         config.preferredAssetRepresentationMode = .current
         let picker = PHPickerViewController(configuration: config)
         picker.delegate = self
+        picker.modalPresentationStyle = .fullScreen
         present(picker, animated: true)
     }
 
@@ -318,6 +326,7 @@ final class WebDAVImportViewController: UITableViewController, PHPickerViewContr
                                                     asCopy: true)
         picker.delegate = self
         picker.allowsMultipleSelection = true
+        picker.modalPresentationStyle = .fullScreen
         present(picker, animated: true)
     }
 

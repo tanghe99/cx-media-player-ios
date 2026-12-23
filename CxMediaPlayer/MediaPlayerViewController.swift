@@ -139,6 +139,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     private var dualFadeInteractive = false
     /// 视频切换后留存的过渡封面，等播放器出帧再淡出
     private var transitionCoverToken = 0
+    private var coverInstalledAt: Date = .distantPast
     /// 预取的相邻素材画面（只保留 currentIndex ± 1），让抖音式滑动一开始就有第二画面
     private var neighborCovers: [Int: UIImage] = [:]
     private var prefetchToken = 0
@@ -1351,7 +1352,8 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     // MARK: - Media display
 
     private func showItem(at index: Int, transition: SlideshowTransition? = nil,
-                           preloadedImage: UIImage? = nil) {
+                           preloadedImage: UIImage? = nil,
+                           transitionCover: UIImage? = nil) {
         guard items.indices.contains(index) else { return }
         currentIndex = index
         let item = items[index]
@@ -1370,6 +1372,8 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         imageView.alpha = 1
         imageView.layer.removeAllAnimations()
         resetDualFade()
+        // 先盖封面再起播：起播过程中的转圈/黑屏都被封面遮住，实现抖音式「封面直接变画面」
+        if let cover = transitionCover { presentTransitionCover(cover) }
 
         releasePlayer()
         streamingRemote = false
@@ -1637,8 +1641,20 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         })
     }
 
+    /// 正在展示视频过渡封面时，不把系统转圈盖到封面上——那正是「缓存停顿」的观感来源
+    private var transitionCoverVisible: Bool {
+        return !dualFadeInteractive && !dualFadePaging
+            && !nextImageView.isHidden && nextImageView.image != nil
+            && Date().timeIntervalSince(coverInstalledAt) < 16
+    }
+
     private func showLoadingOverlay(text: String) {
         loadingLabel.text = text
+        if transitionCoverVisible {
+            loadingSpinner.stopAnimating()
+            loadingView.isHidden = true
+            return
+        }
         loadingView.isHidden = false
         loadingSpinner.startAnimating()
     }
@@ -1655,6 +1671,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         loadingSpinner.stopAnimating()
         loadingLabel.text = "无法播放此视频\n\(message)"
         loadingView.isHidden = false
+        coverInstalledAt = .distantPast
         fadeOutTransitionCover()
     }
 
@@ -1858,6 +1875,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     private func resetDualFade() {
         dualFadeToken += 1
         transitionCoverToken += 1
+        coverInstalledAt = .distantPast
         dualFadeTargetIndex = nil
         dualFadeImage = nil
         dualFadeProgress = 0
@@ -1890,6 +1908,12 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         let token = dualFadeToken
         let dimension = dualFadeMaxDimension()
         let item = items[index]
+        if vertical, item.kind == .video, let remote = item.remoteURL,
+           let scheme = remote.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+            // 手指已确定方向就预连接下一条视频（DNS/TLS/首个 Range），
+            // 不改代理目标、不断开当前播放，提交时可直接复用连接起播
+            LocalStreamProxy.shared.warmUp(remoteURL: remote, headers: item.headers)
+        }
         let cached = neighborCovers[index]
             ?? TransitionCoverLoader.cachedCover(for: item, maxDimension: dimension)
         if let cached = cached {
@@ -1993,8 +2017,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
                     if targetIsImage {
                         self.showItem(at: index, preloadedImage: cover)
                     } else {
-                        self.showItem(at: index)
-                        self.presentTransitionCover(cover)
+                        self.showItem(at: index, transitionCover: cover)
                     }
                 }
             } else {
@@ -2011,8 +2034,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
                     } else {
                         // 视频：先提交切换（内部会清空双 view 状态），再把首帧封面盖到
                         // 播放器上面，等真正解码出帧或超时后淡出，避免黑屏/转圈
-                        self.showItem(at: index)
-                        self.presentTransitionCover(cover)
+                        self.showItem(at: index, transitionCover: cover)
                     }
                 }
             }
@@ -2023,29 +2045,48 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         }
     }
 
-    /// 视频起播需要时间，封面先盖住播放器容器
+    /// 视频起播需要时间，封面先盖住播放器容器，实现「封面直接变画面」的抖音式衔接
     private func presentTransitionCover(_ image: UIImage) {
         let token = loadToken
         transitionCoverToken += 1
         let coverToken = transitionCoverToken
+        coverInstalledAt = Date()
         nextImageView.layer.removeAllAnimations()
         nextImageView.image = image
         nextImageView.alpha = 1
         nextImageView.transform = .identity
         nextImageView.isHidden = false
-        // hideLoadingOverlay() 会在真正出帧时提前淡出；这里只做兜底，
-        // 保证即使解码失败/一直缓冲也不会把封面永久留在屏幕上
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-            guard let self = self, token == self.loadToken, coverToken == self.transitionCoverToken else { return }
-            self.fadeOutTransitionCover()
+        // hideLoadingOverlay() 会在真正出帧时立即淡出；这里只做兜底轮询，
+        // 缓冲期间一直保持封面，不闪转圈、不露黑屏
+        scheduleCoverFallback(token: token, coverToken: coverToken, waited: 0)
+    }
+
+    private func scheduleCoverFallback(token: Int, coverToken: Int, waited: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            guard let self = self, token == self.loadToken,
+                  coverToken == self.transitionCoverToken else { return }
+            // 出帧时 fadeOutTransitionCover() 会自增 transitionCoverToken，
+            // 上面的 guard 自然终止轮询；封面期间转圈本来就是隐藏的，不能用它判断出帧
+            let next = waited + 3
+            if next >= 15 {
+                // 只有长时间仍缓冲不了，才恢复系统「正在缓冲」提示，避免永久定住封面
+                self.coverInstalledAt = .distantPast
+                self.fadeOutTransitionCover()
+                self.showLoadingOverlay(text: "正在缓冲视频…")
+            } else {
+                self.scheduleCoverFallback(token: token, coverToken: coverToken, waited: next)
+            }
         }
     }
 
     private func fadeOutTransitionCover() {
         // 手势期间 nextImageView 是抖音式分页的第二画面，绝不能被旧的出帧回调淡出
         guard !dualFadeInteractive, !dualFadePaging else { return }
+        // showItem 起手的 hideLoadingOverlay 与封面安装只差几毫秒，不是出帧信号
+        guard Date().timeIntervalSince(coverInstalledAt) > 0.15 else { return }
         guard !nextImageView.isHidden, nextImageView.image != nil else { return }
         transitionCoverToken += 1
+        coverInstalledAt = .distantPast
         UIView.animate(withDuration: 0.3, delay: 0,
                        options: [.curveEaseOut, .beginFromCurrentState]) {
             self.nextImageView.alpha = 0
