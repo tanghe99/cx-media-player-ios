@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import ObjectiveC
 import MobileVLCKit
 
 /// 4K 视频（WebM / VP9 / AV1 / MKV / AVI 等 AVFoundation 无法抽帧的格式）的缩略图生成。
@@ -189,18 +190,24 @@ private final class VLCThumbnailWorker: NSObject, VLCMediaPlayerDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
             guard let self = self, !self.finished else { return }
             let target = self.snapshotPath.path
-            let anyPlayer = self.player as AnyObject
-            if anyPlayer.responds(to: NSSelectorFromString("saveVideoSnapshotAt:withWidth:andHeight:")) {
-                _ = anyPlayer.saveVideoSnapshotAt?(target, withWidth: Int32(self.maxDimension), andHeight: Int32(0))
-                // 有些版本不触发 delegate 回调，兜底轮询一次
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
-                    guard let self = self, !self.finished else { return }
-                    self.finish(self.player.lastSnapshot ?? UIImage(contentsOfFile: target))
-                }
-            } else {
-                self.finish(nil)
+            guard self.takeSnapshot(path: target) else { self.finish(nil); return }
+            // 部分版本不触发 mediaPlayerSnapshot delegate 回调，兜底再轮询一次
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                guard let self = self, !self.finished else { return }
+                self.finish(self.player.lastSnapshot ?? UIImage(contentsOfFile: target))
             }
         }
+    }
+
+    /// 直接取 IMP 调用 -saveVideoSnapshotAt:withWidth:andHeight:，
+    /// 不依赖 Swift 对 Objective-C selector 的导入名（不同 Xcode 版本会被拆成不同名字）。
+    private func takeSnapshot(path: String) -> Bool {
+        let selector = NSSelectorFromString("saveVideoSnapshotAt:withWidth:andHeight:")
+        typealias SnapshotIMP = @convention(c) (AnyObject, Selector, NSString, Int32, Int32) -> Void
+        guard let imp = class_getMethodImplementation(type(of: player), selector) else { return false }
+        let call = unsafeBitCast(imp, to: SnapshotIMP.self)
+        call(player, selector, path as NSString, Int32(maxDimension), 0)
+        return true
     }
 
     private func finish(_ image: UIImage?) {

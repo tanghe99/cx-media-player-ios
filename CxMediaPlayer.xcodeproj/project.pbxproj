@@ -239,11 +239,11 @@
 				A10000000000000000000021 /* RemoteBrowserViewController.swift in Sources */,
 				A10000000000000000000024 /* LocalStreamProxy.swift in Sources */,
 				A10000000000000000000025 /* WebDAVImportViewController.swift in Sources */,
+				A10000000000000000000026 /* DeviceProfile.swift in Sources */,
+				A10000000000000000000027 /* VLCThumbnailGenerator.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-				A10000000000000000000026 /* DeviceProfile.swift in Sources */,
-				A10000000000000000000027 /* VLCThumbnailGenerator.swift in Sources */,
 /* End PBXSourcesBuildPhase section */
 
 /* Begin XCRemoteSwiftPackageReference section */
