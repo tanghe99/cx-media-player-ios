@@ -9,12 +9,14 @@ final class HomeViewController: UIViewController, UITableViewDataSource, UITable
                                  UIDocumentPickerDelegate {
 
     private enum Section: Int, CaseIterable {
+        case importEntry
         case webdav
         case network
         case local
 
         var title: String {
             switch self {
+            case .importEntry: return "导入"
             case .webdav: return "WebDAV 账户"
             case .network: return "其他网盘"
             case .local: return "本机与系统目录"
@@ -64,6 +66,7 @@ final class HomeViewController: UIViewController, UITableViewDataSource, UITable
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch Section(rawValue: section) ?? .local {
+        case .importEntry: return 1
         case .webdav: return max(1, WebDAVAccountStore.shared.accounts.count)
         case .network: return max(1, NetworkLocationStore.shared.locations.count)
         case .local: return 2
@@ -75,6 +78,9 @@ final class HomeViewController: UIViewController, UITableViewDataSource, UITable
     }
 
     func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        if section == Section.importEntry.rawValue {
+            return "不需要相册权限；同名文件会自动改名，不会覆盖服务器上的内容。"
+        }
         if section == Section.network.rawValue {
             return "SMB 用于 Windows/NAS 共享，FTP 需服务器开启被动模式。视频由 VLC 边下边播。"
         }
@@ -88,6 +94,11 @@ final class HomeViewController: UIViewController, UITableViewDataSource, UITable
         let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
         cell.accessoryType = .disclosureIndicator
         switch Section(rawValue: indexPath.section) ?? .local {
+        case .importEntry:
+            cell.textLabel?.text = "导入照片与视频到 WebDAV"
+            cell.detailTextLabel?.text = "从本机相册多选，上传到已保存账户的指定文件夹"
+            cell.imageView?.image = UIImage(systemName: "photo.badge.plus")
+            cell.imageView?.tintColor = .systemTeal
         case .webdav:
             if let item = account(at: indexPath) {
                 cell.textLabel?.text = item.name
@@ -140,6 +151,8 @@ final class HomeViewController: UIViewController, UITableViewDataSource, UITable
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         switch Section(rawValue: indexPath.section) ?? .local {
+        case .importEntry:
+            navigationController?.pushViewController(WebDAVImportViewController(), animated: true)
         case .webdav:
             guard let item = account(at: indexPath) else { addWebDAV(); return }
             guard let client = WebDAVAccountStore.shared.client(for: item) else {

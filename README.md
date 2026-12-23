@@ -6,13 +6,15 @@
 
 ## 已实现功能（与 Android 版对应）
 
-- 首页位置分区：启动后先进入「我的媒体」首页，分三区展示位置入口：
+- 首页位置分区：启动后先进入「我的媒体」首页，分四区展示位置入口：
+  - **导入**：把本机照片与视频导入到已保存 WebDAV 账户的指定文件夹。用系统相册选择器（PHPicker，无需相册权限）多选，逐级选目标目录后串行 PUT 上传，显示文件名与进度；同名文件自动改名避免覆盖，自签证书与 Basic 鉴权复用已验证的会话。
   - **WebDAV 账户**：直接列出已保存账户的名称与地址，点击即进入该账户根目录；右上角 + 可新增，左滑可编辑/删除。
   - **其他网盘**：SMB 共享、FTP 位置的名称与地址，点击进入目录浏览；SMB 未填共享名时先自动列出服务器上的共享。
   - **本机与系统目录**：App 文档目录，以及通过系统文件选择器打开 iCloud Drive / 我的 iPhone / 其他 App 文件夹。
 - 本地文件浏览：读取 App 的 Documents 目录，支持子目录、图片/视频/其他文件识别与排序。
 - 导入文件：右上角 `+` 调用系统文件选择器，可一次导入多张图片/多个视频（自动重名处理）；同时在 Info.plist 开启了 `UIFileSharingEnabled` 和 `LSSupportsOpeningDocumentsInPlace`，可通过“文件”App 或电脑直接放入 Documents。
 - WebDAV 浏览：右上角 `WebDAV` 输入地址/用户名/密码（自动记住），PROPFIND 列表、子目录浏览。
+- WebDAV 上传：`WebDAVClient.upload` 用 `URLSession.uploadTask(fromFile:)` 流式 PUT（4K 大视频不占内存），带鉴权、自签证书放行与进度回调。
 - SMB / FTP 浏览：SMB 通过 AMSMB2 列共享与目录，FTP 通过内置轻量客户端（控制连接 + PASV 数据连接）列目录；两者都把 `smb://` / `ftp://` 直连地址交给 VLC 边下边播，图片按需下载到缓存后显示缩略图与播放。
 - 4K 起播优化：VLC 专属格式（WebM 等）由本地回环 HTTP 代理取流，Basic 鉴权与自签证书交给已验证的 URLSession 处理，Range 精确转发；只在代理与直连双双失败时才退回整段下载缓存，避免 4K 大文件被误判降级。代理复用同一 URLSession 连接池、并发 delegate 队列、连接预热与有限并发发送（6 块），既不限速转发也不无限堆积缓冲；本地地址用纯 ASCII 固定路径，避免中文文件名导致静默退回直连。
 - 起播等待：VLC `network-caching` 600ms、`file-caching` 300ms，看门狗 10 秒（直连重试 6 秒），2.5 秒切阶段提示；原生路径 `preferredForwardBufferDuration` 3 秒、Range 分块 2MB，避免起播前攒几十 MB 数据。
@@ -99,7 +101,8 @@ CxMediaPlayer-iOS/
 ├─ CxMediaPlayer.xcodeproj/
 ├─ CxMediaPlayer/
 │  ├─ AppDelegate.swift                   // 启动进入首页
-│  ├─ HomeViewController.swift             // 首页：WebDAV 账户 / 其他网盘 / 本机与系统目录
+│  ├─ HomeViewController.swift             // 首页：导入 / WebDAV 账户 / 其他网盘 / 本机与系统目录
+│  ├─ WebDAVImportViewController.swift    // 选账户 → 选目录 → PHPicker 多选照片视频 → 带进度上传
 │  ├─ NetworkLocation.swift                // SMB/FTP 位置模型、持久化与图片缓存解析
 │  ├─ NetworkLocationEditorViewController.swift // 添加/编辑 SMB/FTP 位置表单
 │  ├─ SMBClient.swift                      // AMSMB2 封装：列共享、列目录、下载到缓存

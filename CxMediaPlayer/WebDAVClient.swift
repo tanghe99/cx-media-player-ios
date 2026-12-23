@@ -200,6 +200,41 @@ final class WebDAVClient {
         }.resume()
     }
 
+    /// 把本地文件 PUT 上传到 WebDAV 目录。用 uploadTask(fromFile:) 流式发送，
+    /// 4K 视频等大文件不会一次性读进内存；自签证书由专用 delegate 放行。
+    func upload(fileURL: URL, fileName: String, toPath path: String,
+                progress: @escaping (Double) -> Void,
+                completion: @escaping (Result<Void, Error>) -> Void) {
+        let target = url(forPath: path.isEmpty ? fileName : path + "/" + fileName)
+        var request = URLRequest(url: target)
+        request.httpMethod = "PUT"
+        request.timeoutInterval = 3600
+        request.setValue(authHeader, forHTTPHeaderField: "Authorization")
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        let delegate = WebDAVUploadDelegate(progress: progress)
+        let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
+        let task = session.uploadTask(with: request, fromFile: fileURL) { _, response, error in
+            defer { session.invalidateAndCancel() }
+            let finish: (Result<Void, Error>) -> Void = { result in
+                DispatchQueue.main.async { completion(result) }
+            }
+            if let error = error {
+                finish(.failure(NSError(domain: "WebDAV", code: (error as NSError).code,
+                                       userInfo: [NSLocalizedDescriptionKey: "上传失败：\(error.localizedDescription)"])))
+                return
+            }
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            // 201 Created / 204 No Content / 200 OK 都是 WebDAV PUT 的成功响应
+            guard (200...299).contains(status) else {
+                finish(.failure(NSError(domain: "WebDAV", code: status,
+                                       userInfo: [NSLocalizedDescriptionKey: "服务器拒绝上传（HTTP \(status)），请确认该目录允许写入"])))
+                return
+            }
+            finish(.success(Void()))
+        }
+        task.resume()
+    }
+
     private func normalizedPath(_ path: String) -> String {
         var value = path.removingPercentEncoding ?? path
         while value.count > 1 && value.hasSuffix("/") {
@@ -295,6 +330,44 @@ private final class WebDAVParser: NSObject, XMLParserDelegate {
         default:
             break
         }
+    }
+}
+
+/// 上传会话专用 delegate：放行自签证书并回报上传进度。
+private final class WebDAVUploadDelegate: NSObject, URLSessionTaskDelegate {
+    private let progress: (Double) -> Void
+
+    init(progress: @escaping (Double) -> Void) {
+        self.progress = progress
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    didSendBodyData bytesSent: Int64,
+                    totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        guard totalBytesExpectedToSend > 0 else { return }
+        let ratio = Double(totalBytesSent) / Double(totalBytesExpectedToSend)
+        DispatchQueue.main.async { self.progress(min(1, max(0, ratio))) }
+    }
+
+    private func handle(_ challenge: URLAuthenticationChallenge,
+                        _ completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+           let trust = challenge.protectionSpace.serverTrust {
+            completionHandler(.useCredential, URLCredential(trust: trust))
+        } else {
+            completionHandler(.performDefaultHandling, nil)
+        }
+    }
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        handle(challenge, completionHandler)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        handle(challenge, completionHandler)
     }
 }
 
