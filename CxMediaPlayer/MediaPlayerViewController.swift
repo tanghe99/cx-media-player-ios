@@ -88,6 +88,10 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     private var repeatMode: RepeatMode = .off
     private var videoFillMode = false
     private var isScrubbing = false
+    /// 拖动中暂存目标位置，松手只提交一次 seek
+    private var pendingSeekFraction: Double?
+    /// seek 后短时间内忽略解码器回报的旧进度，避免滑块回跳造成的「反应慢」
+    private var seekIgnoreUntil: Date = .distantPast
 
     private var loadToken = 0
     private var itemObservation: NSKeyValueObservation?
@@ -628,6 +632,8 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         // 单击层在控件层之下，本身的 touch 不会落在控件上，直接放行
         if let tap = tapGesture, gestureRecognizer === tap { return true }
+        // 双指缩放作用于整个画面层，控件层透明区域不应吃掉 pinch 的触摸
+        if gestureRecognizer is UIPinchGestureRecognizer { return true }
         if touchHitsControl(touch) { return false }
         return true
     }
@@ -814,7 +820,9 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     @objc private func handlePinch(_ gesture: UIPinchGestureRecognizer) {
         guard items.indices.contains(currentIndex) else { return }
         let kind = items[currentIndex].kind
-        guard kind == .image || (kind == .video && player != nil) else { return }
+        // 4K WebM 等由 VLC 后端解码，此时 AVPlayer 为 nil；必须与
+        // gestureRecognizerShouldBegin 的判定保持一致，否则双指缩放/移动直接失效
+        guard kind == .image || (kind == .video && (player != nil || vlcMode)) else { return }
         let center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
         switch gesture.state {
         case .began:
@@ -1217,23 +1225,34 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     }
 
     @objc private func sliderValueChanged(_ sender: UISlider) {
+        // 拖动过程中绝不发起 seek：4K 网络流每次 seek 都要重新发 Range 请求并重新缓冲，
+        // UISlider 连续回调会把几十次 seek 堆在解码线程上，表现为拖不动、松手后迟迟不跳。
+        // 这里只做即时的时间文本反馈，松手时提交一次。
+        let fraction = Double(sender.value)
         if vlcMode, isCurrentItemVideo {
-            let fraction = Double(sender.value)
             positionLabel.text = formatTime(fraction * (vlc?.durationSeconds ?? 0))
-            vlc?.seek(toFraction: fraction)
+            pendingSeekFraction = fraction
             return
         }
-        guard isCurrentItemVideo, let player = player, let item = player.currentItem else { return }
+        guard isCurrentItemVideo, let item = player?.currentItem else { return }
         let total = item.duration.seconds
         guard total.isFinite, total > 0 else { return }
-        let target = Double(sender.value) * total
-        positionLabel.text = formatTime(target)
-        player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
-                    toleranceBefore: .zero, toleranceAfter: .zero)
+        positionLabel.text = formatTime(fraction * total)
+        pendingSeekFraction = fraction
     }
 
     @objc private func sliderTouchUp() {
         isScrubbing = false
+        if let fraction = pendingSeekFraction {
+            pendingSeekFraction = nil
+            seekIgnoreUntil = Date().addingTimeInterval(1.0)
+            if vlcMode {
+                vlc?.seek(toFraction: fraction)
+            } else if let item = player?.currentItem, item.duration.seconds.isFinite, item.duration.seconds > 0 {
+                player?.seek(to: CMTime(seconds: fraction * item.duration.seconds, preferredTimescale: 600),
+                             toleranceBefore: .zero, toleranceAfter: .zero)
+            }
+        }
         scheduleAutoHide()
     }
 
@@ -1245,7 +1264,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             if !current.isFinite || current < 0 { current = 0 }
             let duration = (total.isFinite && total > 0) ? total : 0
             if duration > 0 { current = min(current, duration) }
-            if !isScrubbing {
+            if !isScrubbing && Date() > seekIgnoreUntil {
                 progressSlider.value = duration > 0 ? Float(current / duration) : 0
                 positionLabel.text = formatTime(current)
             }
@@ -1258,7 +1277,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         var current = time.seconds
         if !current.isFinite || current < 0 { current = 0 }
         if total > 0 { current = min(current, total) }
-        if !isScrubbing {
+        if !isScrubbing && Date() > seekIgnoreUntil {
             progressSlider.value = total > 0 ? Float(current / total) : 0
             positionLabel.text = formatTime(current)
         }
@@ -1707,6 +1726,8 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             endObserver = nil
         }
         isScrubbing = false
+        pendingSeekFraction = nil
+        seekIgnoreUntil = .distantPast
         player?.pause()
         player = nil
         playerLayer?.removeFromSuperlayer()

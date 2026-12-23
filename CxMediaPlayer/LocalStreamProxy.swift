@@ -99,8 +99,76 @@ final class LocalStreamProxy {
     }
 }
 
-/// 一次 HTTP 请求 = 一个连接 = 一个带 Range 的 URLSession 数据任务
-private final class ProxyConnection: NSObject, URLSessionDataDelegate {
+/// 全局共享的 URLSession：所有 Range 请求复用同一连接池。
+/// 4K 拖动进度时 libVLC 会连续发起新 Range 请求，若每个请求都新建
+/// URLSession 会反复 TCP/TLS 握手，seek 响应明显变慢。
+private final class ProxySession: NSObject, URLSessionDataDelegate {
+
+    static let shared = ProxySession()
+
+    private lazy var session: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.timeoutIntervalForRequest = 60
+        config.httpMaximumConnectionsPerHost = 8
+        return URLSession(configuration: config, delegate: self, delegateQueue: nil)
+    }()
+    private let lock = NSLock()
+    private var handlers: [Int: ProxyConnection] = [:]
+
+    func dataTask(_ request: URLRequest, handler: ProxyConnection) -> URLSessionDataTask {
+        let task = session.dataTask(with: request)
+        lock.lock()
+        handlers[task.taskIdentifier] = handler
+        lock.unlock()
+        return task
+    }
+
+    func remove(_ task: URLSessionTask) {
+        lock.lock()
+        handlers.removeValue(forKey: task.taskIdentifier)
+        lock.unlock()
+    }
+
+    private func handler(for task: URLSessionTask) -> ProxyConnection? {
+        lock.lock()
+        defer { lock.unlock() }
+        return handlers[task.taskIdentifier]
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask,
+                    didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        guard let handler = handler(for: dataTask) else {
+            completionHandler(.cancel)
+            return
+        }
+        handler.handle(response: response, completion: completionHandler)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        handler(for: dataTask)?.handle(data: data)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard let handler = handler(for: task) else { return }
+        remove(task)
+        handler.handleComplete()
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        guard let handler = handler(for: task) else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        handler.handle(challenge: challenge, completion: completionHandler)
+    }
+}
+
+/// 一次 HTTP 请求 = 一个连接 = 一个带 Range 的转发任务
+private final class ProxyConnection: NSObject {
 
     let connection: NWConnection
     private let remoteURL: URL
@@ -108,12 +176,14 @@ private final class ProxyConnection: NSObject, URLSessionDataDelegate {
     var onClose: (() -> Void)?
 
     private var buffer = Data()
-    private var session: URLSession?
     private var task: URLSessionDataTask?
     private var headerSent = false
     private var headOnly = false
     private var closed = false
     private let lock = NSLock()
+    /// 发送背压：一次只投递一个数据块，避免 4K 高码率下 NWConnection 缓冲无限堆积
+    private var pending = [Data]()
+    private var sending = false
 
     init(connection: NWConnection, remoteURL: URL, headers: [String: String]) {
         self.connection = connection
@@ -156,20 +226,35 @@ private final class ProxyConnection: NSObject, URLSessionDataDelegate {
         request.timeoutInterval = 60
         for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
         if let range = range { request.setValue("bytes=" + range, forHTTPHeaderField: "Range") }
-        let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 60
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
-        task = session?.dataTask(with: request)
+        task = ProxySession.shared.dataTask(request, handler: self)
         task?.resume()
     }
 
     private func send(_ data: Data) {
+        guard !data.isEmpty else { return }
         lock.lock()
         if closed { lock.unlock(); return }
+        pending.append(data)
+        if sending { lock.unlock(); return }
+        sending = true
+        let next = pending.removeFirst()
         lock.unlock()
+        write(next)
+    }
+
+    private func write(_ data: Data) {
         connection.send(content: data, completion: .contentProcessed { [weak self] error in
-            if error != nil { self?.close() }
+            guard let self = self else { return }
+            if error != nil { self.close(); return }
+            self.lock.lock()
+            if self.closed || self.pending.isEmpty {
+                self.sending = false
+                self.lock.unlock()
+                return
+            }
+            let next = self.pending.removeFirst()
+            self.lock.unlock()
+            self.write(next)
         })
     }
 
@@ -177,19 +262,21 @@ private final class ProxyConnection: NSObject, URLSessionDataDelegate {
         lock.lock()
         if closed { lock.unlock(); return }
         closed = true
+        pending.removeAll()
         lock.unlock()
-        task?.cancel()
-        session?.invalidateAndCancel()
+        if let task = task {
+            ProxySession.shared.remove(task)
+            task.cancel()
+        }
         onClose?()
     }
 
-    // MARK: - URLSessionDataDelegate
+    // MARK: - 转发回调（由共享 ProxySession 派发）
 
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask,
-                    didReceive response: URLResponse,
-                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+    func handle(response: URLResponse,
+                completion: @escaping (URLSession.ResponseDisposition) -> Void) {
         guard let http = response as? HTTPURLResponse else {
-            completionHandler(.cancel)
+            completion(.cancel)
             close()
             return
         }
@@ -210,29 +297,29 @@ private final class ProxyConnection: NSObject, URLSessionDataDelegate {
         headerSent = true
         send(head)
         if headOnly {
-            completionHandler(.cancel)
+            completion(.cancel)
             close()
         } else {
-            completionHandler(.allow)
+            completion(.allow)
         }
     }
 
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+    func handle(data: Data) {
         guard headerSent, !headOnly, !data.isEmpty else { return }
         send(data)
     }
 
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+    func handleComplete() {
         close()
     }
 
-    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
-                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+    func handle(challenge: URLAuthenticationChallenge,
+                completion: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         let method = challenge.protectionSpace.authenticationMethod
         if method == NSURLAuthenticationMethodServerTrust,
            let trust = challenge.protectionSpace.serverTrust {
             // 与 WebDAV 会话一致：放行 NAS 常见的自签名 HTTPS 证书
-            completionHandler(.useCredential, URLCredential(trust: trust))
+            completion(.useCredential, URLCredential(trust: trust))
             return
         }
         if method == NSURLAuthenticationMethodHTTPBasic || method == NSURLAuthenticationMethodHTTPDigest,
@@ -243,9 +330,9 @@ private final class ProxyConnection: NSObject, URLSessionDataDelegate {
             let credential = URLCredential(user: String(text[..<colon.lowerBound]),
                                             password: String(text[colon.upperBound...]),
                                             persistence: .none)
-            completionHandler(.useCredential, credential)
+            completion(.useCredential, credential)
             return
         }
-        completionHandler(.performDefaultHandling, nil)
+        completion(.performDefaultHandling, nil)
     }
 }

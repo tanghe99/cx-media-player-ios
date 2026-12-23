@@ -120,14 +120,21 @@ final class VLCPlaybackBackend: NSObject, VLCMediaPlayerDelegate {
         let target = max(0, currentSeconds + delta)
         if total > 0 {
             player.position = Float(min(target / total, 0.999))
+        } else if delta >= 0 {
+            player.jumpForward(Int32(delta))
         } else {
-            player.jumpForward(Int32(max(0, delta)))
+            player.jumpBackward(Int32(-delta))
         }
     }
 
     func seek(toFraction fraction: Double) {
-        guard player.isSeekable else { return }
-        player.position = Float(max(0, min(0.999, fraction)))
+        // 不要用 player.isSeekable 做守卫：4K 边下边播处于 Buffering 时该值为 false，
+        // 会让进度条拖动毫无反应。position setter 自身会处理未就绪的情况。
+        let target = Float(max(0, min(0.999, fraction)))
+        guard abs(player.position - target) > 0.0005 else { return }
+        player.position = target
+        // seek 后强制刷新一次进度，避免等 0.25s 计时器才显示新位置
+        onProgress?(currentSeconds, durationSeconds)
     }
 
     /// 按比例裁切铺满画面（VLC 输出默认等比适配，这里用变换实现填充）
