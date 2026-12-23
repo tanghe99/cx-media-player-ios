@@ -44,7 +44,7 @@ final class LocalStreamProxy {
 
     private func startListener() {
         let parameters = NWParameters.tcp
-        parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: NWEndpoint.Host("127.0.0.1")!, port: .any)
+        parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: NWEndpoint.Host("127.0.0.1"), port: .any)
         guard let listener = try? NWListener(using: parameters) else {
             flushWaiting(nil)
             return
