@@ -16,6 +16,9 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     private var currentIndex: Int
 
     private let stageView = UIView()
+    /// 独立的点击接收层：置于控件层之下，保证 4K 缓冲时单击也能显示菜单
+    private let tapArea = UIView()
+    private var tapGesture: UITapGestureRecognizer?
     private let playerContainer = UIView()
     private let imageView = UIImageView()
     private var playerLayer: AVPlayerLayer?
@@ -100,6 +103,8 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     private var vlc: VLCPlaybackBackend?
     private var vlcMode = false
     private var vlcFallbackUsed = false
+    private var proxyMode = false
+    private var directFallbackUsed = false
     private var downloadFallbackUsed = false
 
     // MARK: Controls auto-hide
@@ -220,6 +225,10 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         imageView.translatesAutoresizingMaskIntoConstraints = false
         stageView.addSubview(imageView)
 
+        tapArea.backgroundColor = .clear
+        tapArea.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(tapArea)
+
         NSLayoutConstraint.activate([
             stageView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             stageView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -234,7 +243,12 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             imageView.leadingAnchor.constraint(equalTo: stageView.leadingAnchor),
             imageView.trailingAnchor.constraint(equalTo: stageView.trailingAnchor),
             imageView.topAnchor.constraint(equalTo: stageView.topAnchor),
-            imageView.bottomAnchor.constraint(equalTo: stageView.bottomAnchor)
+            imageView.bottomAnchor.constraint(equalTo: stageView.bottomAnchor),
+
+            tapArea.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tapArea.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tapArea.topAnchor.constraint(equalTo: view.topAnchor),
+            tapArea.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
 
         setupControlsOverlay()
@@ -408,6 +422,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         loadingView.layer.borderWidth = 0.8
         loadingView.layer.borderColor = UIColor(white: 1, alpha: 0.14).cgColor
         loadingView.isHidden = true
+        loadingView.isUserInteractionEnabled = false
         loadingView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(loadingView)
 
@@ -582,7 +597,9 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         tap.delegate = self
-        view.addGestureRecognizer(tap)
+        tap.cancelsTouchesInView = false
+        tapGesture = tap
+        tapArea.addGestureRecognizer(tap)
     }
 
     private func isDescendant(_ candidate: UIView?, of ancestor: UIView) -> Bool {
@@ -609,6 +626,8 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        // 单击层在控件层之下，本身的 touch 不会落在控件上，直接放行
+        if let tap = tapGesture, gestureRecognizer === tap { return true }
         if touchHitsControl(touch) { return false }
         return true
     }
@@ -637,12 +656,9 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     }
 
     @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
-        let menuOnScreen = controlsVisible && !controlsContainer.isHidden && controlsContainer.alpha > 0.5
-        if menuOnScreen {
-            setControlsVisible(false, animated: true)
-        } else {
-            setControlsVisible(true, animated: true)
-        }
+        // 用户明确要求：播放时菜单长期隐藏，单击才显示 2 秒。
+        // 不再用 toggle 语义，避免 VLC 缓冲抖动导致状态与界面不一致时单击无反应
+        setControlsVisible(true, animated: true)
     }
 
     @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
@@ -1283,6 +1299,8 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         streamingRemote = false
         vlcFallbackUsed = false
         downloadFallbackUsed = false
+        proxyMode = false
+        directFallbackUsed = false
         resourceLoader?.cancelAll()
         resourceLoader = nil
         hideLoadingOverlay()
@@ -1343,7 +1361,11 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         let scheme = remote.scheme?.lowercased() ?? ""
         let nonHTTP = !scheme.isEmpty && scheme != "http" && scheme != "https"
         if requiresVLC(item.name) || nonHTTP {
-            startVLCPlayback(url: remote, headers: item.headers, token: token)
+            if !nonHTTP {
+                startProxyPlayback(item, token: token)
+            } else {
+                startVLCPlayback(url: remote, headers: item.headers, token: token)
+            }
             return
         }
         // 优先边下边播：AVAssetResourceLoader 代发携带鉴权/允许自签证书的 Range 请求，
@@ -1358,6 +1380,26 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     }
 
     // MARK: - VLC playback
+
+    /// 4K WebM 等 VLC 专属格式：先起本地回环代理，由已验证鉴权/证书的 URLSession
+    /// 转发 Range 请求，避免 libVLC 直连被自签证书或鉴权挡住而退化成整段下载
+    private func startProxyPlayback(_ item: MediaItem, token: Int) {
+        guard let remote = item.remoteURL else {
+            showPlaybackError("无效的视频地址")
+            return
+        }
+        showLoadingOverlay(text: "正在连接视频…")
+        LocalStreamProxy.shared.prepare(remoteURL: remote, headers: item.headers) { [weak self] local in
+            guard let self = self, self.loadToken == token else { return }
+            if let local = local {
+                self.proxyMode = true
+                self.startVLCPlayback(url: local, headers: [:], token: token)
+            } else {
+                self.proxyMode = false
+                self.startVLCPlayback(url: remote, headers: item.headers, token: token)
+            }
+        }
+    }
 
     private func startVLCPlayback(url: URL, headers: [String: String], token: Int) {
         guard token == loadToken else { return }
@@ -1388,16 +1430,11 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             self.updateProgress(time: CMTime(seconds: current, preferredTimescale: 600),
                                 total: duration)
         }
-        backend.onPlayingChanged = { [weak self] playing in
+        backend.onPlayingChanged = { [weak self] _ in
             guard let self = self, self.loadToken == token else { return }
             self.updatePlayPauseIcon()
-            if playing {
-                // 恢复播放时菜单按 2 秒规则自动隐藏；不做自动弹出，
-                // 避免 VLC 缓冲抖动反复触发 setControlsVisible 造成菜单闪烁/竞态
-                if self.controlsVisible { self.scheduleAutoHide() }
-            } else {
-                self.cancelAutoHide()
-            }
+            // 菜单显隐完全由用户单击与 2 秒计时决定；VLC 缓冲抖动不得干预，
+            // 否则 onPlayingChanged(false) 会反复 cancelAutoHide 造成菜单行为异常
         }
         backend.onEnded = { [weak self] in
             guard let self = self, self.loadToken == token else { return }
@@ -1423,8 +1460,14 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
 
     private func handleVLCFailure(_ message: String, token: Int) {
         guard token == loadToken else { return }
-        // VLC 直连失败（如 HTTPS 自签证书、服务器要求特殊鉴权）时，
-        // 退回完整下载缓存，再用 VLC 从本地文件解码
+        // 代理失败先试直连（仍保持边下边播），只有直连也失败才整段下载
+        if proxyMode, let item = currentMediaItem, let remote = item.remoteURL, !directFallbackUsed {
+            directFallbackUsed = true
+            proxyMode = false
+            showLoadingOverlay(text: "本地代理失败，尝试直连…")
+            startVLCPlayback(url: remote, headers: item.headers, token: token)
+            return
+        }
         let itemURL = currentMediaItem?.remoteURL
         let scheme = itemURL?.scheme?.lowercased() ?? ""
         let isHTTP = scheme.isEmpty || scheme == "http" || scheme == "https"

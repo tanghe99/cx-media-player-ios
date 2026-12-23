@@ -30,6 +30,7 @@
 		A10000000000000000000021 /* RemoteBrowserViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000022 /* RemoteBrowserViewController.swift */; };
 		A10000000000000000000022 /* AMSMB2 in Frameworks */ = {isa = PBXBuildFile; productRef = L10000000000000000000002 /* AMSMB2 */; };
 		A10000000000000000000023 /* AMSMB2 in Embed Frameworks */ = {isa = PBXBuildFile; productRef = L10000000000000000000002 /* AMSMB2 */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+		A10000000000000000000024 /* LocalStreamProxy.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000023 /* LocalStreamProxy.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -55,6 +56,7 @@
 		B10000000000000000000020 /* SMBClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SMBClient.swift; sourceTree = "<group>"; };
 		B10000000000000000000021 /* FTPClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FTPClient.swift; sourceTree = "<group>"; };
 		B10000000000000000000022 /* RemoteBrowserViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteBrowserViewController.swift; sourceTree = "<group>"; };
+		B10000000000000000000023 /* LocalStreamProxy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalStreamProxy.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -113,6 +115,7 @@
 				B10000000000000000000020 /* SMBClient.swift */,
 				B10000000000000000000021 /* FTPClient.swift */,
 				B10000000000000000000022 /* RemoteBrowserViewController.swift */,
+				B10000000000000000000023 /* LocalStreamProxy.swift */,
 				B10000000000000000000011 /* VideoLoader.swift */,
 				B10000000000000000000009 /* Assets.xcassets */,
 				B10000000000000000000007 /* Info.plist */,
@@ -225,6 +228,7 @@
 				A10000000000000000000019 /* SMBClient.swift in Sources */,
 				A10000000000000000000020 /* FTPClient.swift in Sources */,
 				A10000000000000000000021 /* RemoteBrowserViewController.swift in Sources */,
+				A10000000000000000000024 /* LocalStreamProxy.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -311,7 +315,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 23;
+				CURRENT_PROJECT_VERSION = 24;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = CxMediaPlayer/Info.plist;
@@ -320,7 +324,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 3.2;
+				MARKETING_VERSION = 3.3;
 				PRODUCT_BUNDLE_IDENTIFIER = com.alphainventor.cxmediaplayer;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -335,7 +339,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 23;
+				CURRENT_PROJECT_VERSION = 24;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = CxMediaPlayer/Info.plist;
@@ -344,7 +348,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 3.2;
+				MARKETING_VERSION = 3.3;
 				PRODUCT_BUNDLE_IDENTIFIER = com.alphainventor.cxmediaplayer;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

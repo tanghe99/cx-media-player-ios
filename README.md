@@ -14,6 +14,8 @@
 - 导入文件：右上角 `+` 调用系统文件选择器，可一次导入多张图片/多个视频（自动重名处理）；同时在 Info.plist 开启了 `UIFileSharingEnabled` 和 `LSSupportsOpeningDocumentsInPlace`，可通过“文件”App 或电脑直接放入 Documents。
 - WebDAV 浏览：右上角 `WebDAV` 输入地址/用户名/密码（自动记住），PROPFIND 列表、子目录浏览。
 - SMB / FTP 浏览：SMB 通过 AMSMB2 列共享与目录，FTP 通过内置轻量客户端（控制连接 + PASV 数据连接）列目录；两者都把 `smb://` / `ftp://` 直连地址交给 VLC 边下边播，图片按需下载到缓存后显示缩略图与播放。
+- 4K 起播优化：VLC 专属格式（WebM 等）由本地回环 HTTP 代理取流，Basic 鉴权与自签证书交给已验证的 URLSession 处理，Range 精确转发；只在代理与直连双双失败时才退回整段下载缓存，避免 4K 大文件被误判降级。
+- 播放菜单：独立的透明点击层接收单击，加载提示层不拦截触摸；单击必定显示菜单并自动隐藏（2 秒），VLC 缓冲状态抖动不干预菜单计时。
 - 图片 + 视频混合列表：点击任意图片或视频进入全屏播放器，列表按当前目录顺序播放，图片与视频可相互滑动切换。
 - 抖音式上下滑：
   - 上滑下一条、下滑上一条，拖动时画面跟随手指移动；
@@ -108,6 +110,7 @@ CxMediaPlayer-iOS/
 │  ├─ WebDAVAccountsViewController.swift // 已保存的 WebDAV 账户
 │  ├─ WebDAVResourceLoader.swift         // AVAssetResourceLoader 边下边播（鉴权/分块 Range/自签证书/UTI，支持 4K 大文件）
 │  ├─ VLCPlaybackBackend.swift            // VLC 解码后端（WebM/MKV/AVI/4K，WebDAV Range 边下边播、进度/倍速/音量/填充）
+│  ├─ LocalStreamProxy.swift               // 本地回环 HTTP 代理：用 URLSession 转发 Range/鉴权/自签证书，VLC 只连 127.0.0.1
 │  ├─ VideoLoader.swift                  // 远程视频下载缓存与进度回调（直连失败时兜底）
 │  ├─ MediaPlayerViewController.swift    // 播放页：顶部返回/标题/更多（直达幻灯片设置）、底部进度+两排功能键，自动隐藏、双指缩放/放大拖动、亮度音量显示条、三态循环、幻灯片
 │  ├─ SlideshowOptionsViewController.swift  // 幻灯片设置（间隔/循环/随机/切换效果/停止）
