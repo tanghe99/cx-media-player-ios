@@ -1513,7 +1513,13 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             resourceLoader?.cancelAll()
             resourceLoader = nil
             if let remote = item.remoteURL {
-                startVLCPlayback(url: remote, headers: item.headers, token: token)
+                let scheme = remote.scheme?.lowercased() ?? ""
+                if scheme == "http" || scheme == "https" {
+                    // 原生解码失败转 VLC 时同样走本地代理，避免证书/鉴权问题退化成整段下载
+                    startProxyPlayback(item, token: token)
+                } else {
+                    startVLCPlayback(url: remote, headers: item.headers, token: token)
+                }
             } else if let local = item.localURL {
                 startVLCPlayback(url: local, headers: [:], token: token)
             }
