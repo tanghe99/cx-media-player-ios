@@ -253,8 +253,7 @@ final class WebDAVImportViewController: UITableViewController, PHPickerViewContr
         config.preferredAssetRepresentationMode = .current
         let picker = PHPickerViewController(configuration: config)
         picker.delegate = self
-        picker.modalPresentationStyle = .fullScreen
-        present(picker, animated: true)
+        SystemPickerStyle.present(picker, from: self)
     }
 
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
@@ -326,8 +325,7 @@ final class WebDAVImportViewController: UITableViewController, PHPickerViewContr
                                                     asCopy: true)
         picker.delegate = self
         picker.allowsMultipleSelection = true
-        picker.modalPresentationStyle = .fullScreen
-        present(picker, animated: true)
+        SystemPickerStyle.present(picker, from: self)
     }
 
     private static func stagingDirectory() -> URL {

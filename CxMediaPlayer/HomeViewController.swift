@@ -39,7 +39,7 @@ final class HomeViewController: UIViewController, UITableViewDataSource, UITable
         tableView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         tableView.dataSource = self
         tableView.delegate = self
-        tableView.rowHeight = 62
+        tableView.rowHeight = 52
         view.addSubview(tableView)
     }
 
@@ -93,11 +93,16 @@ final class HomeViewController: UIViewController, UITableViewDataSource, UITable
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
         cell.accessoryType = .disclosureIndicator
+        // 与导入页 / 网盘目录页保持一致：固定字号与图标，不跟随系统文字大小放大
+        cell.textLabel?.font = .systemFont(ofSize: 16, weight: .medium)
+        cell.detailTextLabel?.font = .systemFont(ofSize: 12)
+        cell.detailTextLabel?.textColor = .secondaryLabel
+        let symbol = UIImage.SymbolConfiguration(pointSize: 21, weight: .regular)
         switch Section(rawValue: indexPath.section) ?? .local {
         case .importEntry:
             cell.textLabel?.text = "导入照片与视频到 WebDAV"
             cell.detailTextLabel?.text = "从本机相册多选，上传到已保存账户的指定文件夹"
-            cell.imageView?.image = UIImage(systemName: "photo.badge.plus")
+            cell.imageView?.image = UIImage(systemName: "photo.badge.plus", withConfiguration: symbol)
             cell.imageView?.tintColor = .systemTeal
         case .webdav:
             if let item = account(at: indexPath) {
@@ -106,7 +111,7 @@ final class HomeViewController: UIViewController, UITableViewDataSource, UITable
                 if !item.port.isEmpty { address += ":\(item.port)" }
                 if !item.username.isEmpty { address += " · \(item.username)" }
                 cell.detailTextLabel?.text = address
-                cell.imageView?.image = UIImage(systemName: "externaldrive.connected.to.line.below")
+                cell.imageView?.image = UIImage(systemName: "externaldrive.connected.to.line.below", withConfiguration: symbol)
                 cell.imageView?.tintColor = .systemBlue
             } else {
                 makePlaceholder(cell, text: "还没有 WebDAV 账户，点右上角 + 添加")
@@ -115,7 +120,7 @@ final class HomeViewController: UIViewController, UITableViewDataSource, UITable
             if let item = location(at: indexPath) {
                 cell.textLabel?.text = item.name
                 cell.detailTextLabel?.text = item.detail
-                cell.imageView?.image = UIImage(systemName: item.symbolName)
+                cell.imageView?.image = UIImage(systemName: item.symbolName, withConfiguration: symbol)
                 cell.imageView?.tintColor = .systemIndigo
             } else {
                 makePlaceholder(cell, text: "还没有其他网盘，点右上角 + 添加 SMB / FTP")
@@ -124,12 +129,12 @@ final class HomeViewController: UIViewController, UITableViewDataSource, UITable
             if indexPath.row == 0 {
                 cell.textLabel?.text = "本机文件"
                 cell.detailTextLabel?.text = "App 文档目录 · 可直接导入照片与视频"
-                cell.imageView?.image = UIImage(systemName: "folder.fill")
+                cell.imageView?.image = UIImage(systemName: "folder.fill", withConfiguration: symbol)
                 cell.imageView?.tintColor = .systemOrange
             } else {
                 cell.textLabel?.text = "浏览其他目录"
                 cell.detailTextLabel?.text = "iCloud Drive / 我的 iPhone / 其他 App 文件夹"
-                cell.imageView?.image = UIImage(systemName: "doc.badge.plus")
+                cell.imageView?.image = UIImage(systemName: "doc.badge.plus", withConfiguration: symbol)
                 cell.imageView?.tintColor = .systemGreen
             }
         }
@@ -139,9 +144,9 @@ final class HomeViewController: UIViewController, UITableViewDataSource, UITable
     private func makePlaceholder(_ cell: UITableViewCell, text: String) {
         cell.textLabel?.text = text
         cell.textLabel?.textColor = .secondaryLabel
-        cell.textLabel?.font = .systemFont(ofSize: 14)
+        cell.textLabel?.font = .systemFont(ofSize: 13)
         cell.detailTextLabel?.text = nil
-        cell.imageView?.image = UIImage(systemName: "plus.circle")
+        cell.imageView?.image = UIImage(systemName: "plus.circle", withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .regular))
         cell.imageView?.tintColor = .tertiaryLabel
         cell.accessoryType = .none
     }
@@ -241,7 +246,7 @@ final class HomeViewController: UIViewController, UITableViewDataSource, UITable
         }
         picker.delegate = self
         picker.allowsMultipleSelection = false
-        present(picker, animated: true)
+        SystemPickerStyle.present(picker, from: self)
     }
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {

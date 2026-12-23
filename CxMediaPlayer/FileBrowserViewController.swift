@@ -71,6 +71,7 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDataSou
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
+        navigationItem.largeTitleDisplayMode = .never
         // iPhone Air / A19 Pro 可缓存更多缩略图，滚动列表不重复抽帧
         thumbnailCache.countLimit = DeviceProfile.isHighPerformance ? 240 : 120
         collectionView.frame = view.bounds
@@ -634,7 +635,7 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDataSou
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
         picker.delegate = self
         picker.allowsMultipleSelection = true
-        present(picker, animated: true)
+        SystemPickerStyle.present(picker, from: self)
     }
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {

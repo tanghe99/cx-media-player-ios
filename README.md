@@ -7,10 +7,10 @@
 ## 已实现功能（与 Android 版对应）
 
 - 首页位置分区：启动后先进入「我的媒体」首页，分四区展示位置入口：
-  - **导入**：把本机照片与视频导入到已保存 WebDAV 账户的指定文件夹。可用系统相册选择器（PHPicker，无需相册权限）或文件 App 多选，逐级选目标目录后串行 PUT 上传，显示文件名与进度；同名文件自动改名避免覆盖，自签证书与 Basic 鉴权复用已验证的会话。导入流程中可在任意层级新建文件夹：导航栏 `folder.badge.plus` 或 `+` 菜单里的「新建文件夹」，用 `MKCOL` 创建（校验空名、`/`、反斜杠与同名冲突），创建成功后自动进入新文件夹，直接点 `+` 即可导入。相册选择器与文件 App 选择器均以 `modalPresentationStyle = .fullScreen` 全屏呈现；导入页关闭 `largeTitleDisplayMode`，表格行高 52、字体 16/12、SF Symbol 固定 21pt，不跟随系统文字大小被放大。
+  - **导入**：把本机照片与视频导入到已保存 WebDAV 账户的指定文件夹。可用系统相册选择器（PHPicker，无需相册权限）或文件 App 多选，逐级选目标目录后串行 PUT 上传，显示文件名与进度；同名文件自动改名避免覆盖，自签证书与 Basic 鉴权复用已验证的会话。导入流程中可在任意层级新建文件夹：导航栏 `folder.badge.plus` 或 `+` 菜单里的「新建文件夹」，用 `MKCOL` 创建（校验空名、`/`、反斜杠与同名冲突），创建成功后自动进入新文件夹，直接点 `+` 即可导入。相册选择器、文件 App 选择器与「浏览其他目录」的目录选择器统一由 `SystemPickerStyle` 全屏呈现，并把系统选择器内部字体缩到 ≤16/12pt、正方形小图标等比缩小、关闭动态字体放大；导入页关闭 `largeTitleDisplayMode`，表格行高 52、字体 16/12、SF Symbol 固定 21pt，不跟随系统文字大小被放大。
   - **WebDAV 账户**：直接列出已保存账户的名称与地址，点击即进入该账户根目录；右上角 + 可新增，左滑可编辑/删除。
   - **其他网盘**：SMB 共享、FTP 位置的名称与地址，点击进入目录浏览；SMB 未填共享名时先自动列出服务器上的共享。
-  - **本机与系统目录**：App 文档目录，以及通过系统文件选择器打开 iCloud Drive / 我的 iPhone / 其他 App 文件夹。
+  - **本机与系统目录**：App 文档目录，以及通过系统文件选择器打开 iCloud Drive / 我的 iPhone / 其他 App 文件夹；选择器全屏呈现，首页、网盘目录页、文件浏览页统一行高 52、字体 16/12、SF Symbol 21pt 并关闭继承的大标题，与软件风格一致。
 - 本地文件浏览：读取 App 的 Documents 目录，支持子目录、图片/视频/其他文件识别与排序。
 - 导入文件：右上角 `+` 调用系统文件选择器，可一次导入多张图片/多个视频（自动重名处理）；同时在 Info.plist 开启了 `UIFileSharingEnabled` 和 `LSSupportsOpeningDocumentsInPlace`，可通过“文件”App 或电脑直接放入 Documents。
 - WebDAV 浏览：右上角 `WebDAV` 输入地址/用户名/密码（自动记住），PROPFIND 列表、子目录浏览。
@@ -128,6 +128,7 @@ CxMediaPlayer-iOS/
 │  ├─ VideoLoader.swift                  // 远程视频下载缓存与进度回调（直连失败时兜底）
 │  ├─ MediaPlayerViewController.swift    // 播放页：顶部返回/标题/更多（直达幻灯片设置）、底部进度+两排功能键，自动隐藏、双指缩放/放大拖动、亮度音量显示条、三态循环、幻灯片、上下/左右滑双 view 渐变（照片+视频）
 │  ├─ TransitionCoverLoader.swift         // 滑屏第二画面封面：图片解码、视频首帧（磁盘缓存快路径 → ResourceLoader 抽帧 → VLC 快照兜底）
+│  ├─ SystemPickerStyle.swift             // 系统文件/相册选择器统一全屏呈现 + 字体与图标缩小
 │  ├─ SlideshowOptionsViewController.swift  // 幻灯片设置（间隔/循环/随机/切换效果/停止）
 │  ├─ SlideshowTransition.swift               // 切换效果枚举与持久化
 │  └─ Info.plist

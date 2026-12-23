@@ -42,11 +42,13 @@ final class RemoteBrowserViewController: UIViewController, UITableViewDataSource
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
+        // 首页开了 prefersLargeTitles，子页面不继承大标题，保持与软件内列表一致
+        navigationItem.largeTitleDisplayMode = .never
         tableView.frame = view.bounds
         tableView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         tableView.dataSource = self
         tableView.delegate = self
-        tableView.rowHeight = 64
+        tableView.rowHeight = 52
         tableView.tableFooterView = UIView()
         refreshControl.addTarget(self, action: #selector(reload), for: .valueChanged)
         tableView.refreshControl = refreshControl
@@ -55,7 +57,7 @@ final class RemoteBrowserViewController: UIViewController, UITableViewDataSource
         statusLabel.textAlignment = .center
         statusLabel.numberOfLines = 0
         statusLabel.textColor = .secondaryLabel
-        statusLabel.font = .systemFont(ofSize: 15)
+        statusLabel.font = .systemFont(ofSize: 13)
         statusLabel.frame = view.bounds
         statusLabel.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(statusLabel)
@@ -128,11 +130,15 @@ final class RemoteBrowserViewController: UIViewController, UITableViewDataSource
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
+        cell.textLabel?.font = .systemFont(ofSize: 16, weight: .medium)
+        cell.detailTextLabel?.font = .systemFont(ofSize: 12)
+        cell.detailTextLabel?.textColor = .secondaryLabel
+        let symbol = UIImage.SymbolConfiguration(pointSize: 21, weight: .regular)
         if sharesMode {
             let name = shares[indexPath.row]
             cell.textLabel?.text = name
             cell.detailTextLabel?.text = "SMB 共享"
-            cell.imageView?.image = UIImage(systemName: "externaldrive.connected.to.line.below")
+            cell.imageView?.image = UIImage(systemName: "externaldrive.connected.to.line.below", withConfiguration: symbol)
             cell.imageView?.tintColor = .systemBlue
             cell.accessoryType = .disclosureIndicator
             return cell
@@ -142,7 +148,7 @@ final class RemoteBrowserViewController: UIViewController, UITableViewDataSource
         cell.textLabel?.text = entry.name
         if entry.isDirectory {
             cell.detailTextLabel?.text = "文件夹"
-            cell.imageView?.image = UIImage(systemName: "folder.fill")
+            cell.imageView?.image = UIImage(systemName: "folder.fill", withConfiguration: symbol)
             cell.imageView?.tintColor = .systemBlue
             cell.accessoryType = .disclosureIndicator
         } else {
@@ -152,7 +158,7 @@ final class RemoteBrowserViewController: UIViewController, UITableViewDataSource
             if let cached = imageCache.object(forKey: key) {
                 cell.imageView?.image = cached
             } else {
-                cell.imageView?.image = UIImage(systemName: kind == .video ? "film" : "photo")
+                cell.imageView?.image = UIImage(systemName: kind == .video ? "film" : "photo", withConfiguration: symbol)
                 cell.imageView?.tintColor = kind == .video ? .systemPurple : .systemTeal
                 if kind == .image { loadThumbnail(entry: entry, key: key, indexPath: indexPath) }
             }
