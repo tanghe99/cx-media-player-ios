@@ -235,6 +235,70 @@ final class WebDAVClient {
         task.resume()
     }
 
+    // MARK: - 文件管理（删除 / 重命名 / 移动 / 复制 / 新建文件夹）
+
+    /// 通用 DAV 写操作：DELETE / MOVE / COPY / MKCOL 都走同一个已验证鉴权与自签证书的会话
+    private func performDAV(method: String, path: String,
+                             extraHeaders: [String: String] = [:],
+                             completion: @escaping (Result<Void, Error>) -> Void) {
+        let target = url(forPath: path)
+        var request = URLRequest(url: target)
+        request.httpMethod = method
+        request.timeoutInterval = 30
+        request.setValue(authHeader, forHTTPHeaderField: "Authorization")
+        for (key, value) in extraHeaders {
+            request.setValue(value, forHTTPHeaderField: key)
+        }
+        WebDAVClient.session.dataTask(with: request) { _, response, error in
+            let finish: (Result<Void, Error>) -> Void = { result in
+                DispatchQueue.main.async { completion(result) }
+            }
+            if let error = error {
+                finish(.failure(NSError(domain: "WebDAV", code: (error as NSError).code,
+                                        userInfo: [NSLocalizedDescriptionKey: "\(method) 失败：\(error.localizedDescription)"])))
+                return
+            }
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            // 200/201/204/207 都是 DAV 写操作的常见成功码
+            guard (200...299).contains(status) else {
+                let hint = status == 403 || status == 405 ? "，请确认该目录允许写入/删除" : ""
+                finish(.failure(NSError(domain: "WebDAV", code: status,
+                                        userInfo: [NSLocalizedDescriptionKey: "服务器拒绝\(method)（HTTP \(status)）\(hint)"])))
+                return
+            }
+            finish(.success(Void()))
+        }.resume()
+    }
+
+    /// 删除文件或目录（目录会连同内容一起删除，调用方需先确认）
+    func delete(path: String, completion: @escaping (Result<Void, Error>) -> Void) {
+        performDAV(method: "DELETE", path: path, completion: completion)
+    }
+
+    /// 重命名 / 移动：Destination 必须是完整的绝对 URL
+    func move(fromPath: String, toPath: String,
+              completion: @escaping (Result<Void, Error>) -> Void) {
+        let destination = url(forPath: toPath).absoluteString
+        performDAV(method: "MOVE", path: fromPath,
+                   extraHeaders: ["Destination": destination, "Overwrite": "F"],
+                   completion: completion)
+    }
+
+    func copy(fromPath: String, toPath: String,
+              completion: @escaping (Result<Void, Error>) -> Void) {
+        let destination = url(forPath: toPath).absoluteString
+        performDAV(method: "COPY", path: fromPath,
+                   extraHeaders: ["Destination": destination, "Overwrite": "F"],
+                   completion: completion)
+    }
+
+    /// 在当前目录下新建子目录
+    func createDirectory(name: String, inPath path: String,
+                         completion: @escaping (Result<Void, Error>) -> Void) {
+        let full = path.isEmpty ? name : path + "/" + name
+        performDAV(method: "MKCOL", path: full, completion: completion)
+    }
+
     private func normalizedPath(_ path: String) -> String {
         var value = path.removingPercentEncoding ?? path
         while value.count > 1 && value.hasSuffix("/") {

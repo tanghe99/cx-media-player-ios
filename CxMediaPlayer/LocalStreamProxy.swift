@@ -116,16 +116,20 @@ private final class ProxySession: NSObject, URLSessionDataDelegate {
         let config = URLSessionConfiguration.default
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.timeoutIntervalForRequest = 60
-        config.httpMaximumConnectionsPerHost = 8
+        config.httpMaximumConnectionsPerHost = DeviceProfile.proxyMaxConnections
+        // 标记为视频流，系统会优先调度这段网络传输，4K 高码率下抖动更小
+        config.networkServiceType = .video
         // 并发 delegate 队列：4K 起播/seek 时会有多条 Range 转发，
         // 串行队列会让 didReceive data 互相排队，直接拖慢首帧
         let queue = OperationQueue()
-        queue.maxConcurrentOperationCount = 4
+        queue.maxConcurrentOperationCount = max(4, DeviceProfile.proxyMaxConnections / 2)
         queue.qualityOfService = .userInitiated
         return URLSession(configuration: config, delegate: self, delegateQueue: queue)
     }()
     private let lock = NSLock()
     private var handlers: [Int: ProxyConnection] = [:]
+    /// 预热任务没有 ProxyConnection，但要带上鉴权头才能完成 Basic / 自签证书握手
+    private var warmUpHeaders: [Int: [String: String]] = [:]
 
     func dataTask(_ request: URLRequest, handler: ProxyConnection) -> URLSessionDataTask {
         let task = session.dataTask(with: request)
@@ -149,7 +153,11 @@ private final class ProxySession: NSObject, URLSessionDataDelegate {
         request.timeoutInterval = 20
         for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
         request.setValue("bytes=0-1", forHTTPHeaderField: "Range")
-        session.dataTask(with: request).resume()
+        let task = session.dataTask(with: request)
+        lock.lock()
+        warmUpHeaders[task.taskIdentifier] = headers
+        lock.unlock()
+        task.resume()
     }
 
     private func handler(for task: URLSessionTask) -> ProxyConnection? {
@@ -173,7 +181,14 @@ private final class ProxySession: NSObject, URLSessionDataDelegate {
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard let handler = handler(for: task) else { return }
+        lock.lock()
+        let warm = warmUpHeaders.removeValue(forKey: task.taskIdentifier)
+        lock.unlock()
+        guard let handler = handler(for: task) else {
+            // 预热任务：握手已完成，连接池里留下可复用的连接
+            _ = warm
+            return
+        }
         remove(task)
         handler.handleComplete()
     }
@@ -181,11 +196,32 @@ private final class ProxySession: NSObject, URLSessionDataDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     didReceive challenge: URLAuthenticationChallenge,
                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        guard let handler = handler(for: task) else {
-            completionHandler(.performDefaultHandling, nil)
+        if let handler = handler(for: task) {
+            handler.handle(challenge: challenge, completion: completionHandler)
             return
         }
-        handler.handle(challenge: challenge, completion: completionHandler)
+        // 预热任务也要放行自签证书并带上 Basic 凭据，否则预热只会失败一次握手
+        lock.lock()
+        let headers = warmUpHeaders[task.taskIdentifier]
+        lock.unlock()
+        let method = challenge.protectionSpace.authenticationMethod
+        if method == NSURLAuthenticationMethodServerTrust,
+           let trust = challenge.protectionSpace.serverTrust {
+            completionHandler(.useCredential, URLCredential(trust: trust))
+            return
+        }
+        if (method == NSURLAuthenticationMethodHTTPBasic || method == NSURLAuthenticationMethodHTTPDigest),
+           let auth = headers?["Authorization"], auth.lowercased().hasPrefix("basic "),
+           let decoded = Data(base64Encoded: String(auth.dropFirst(6)).trimmingCharacters(in: .whitespaces)),
+           let text = String(data: decoded, encoding: .utf8),
+           let colon = text.range(of: ":") {
+            completionHandler(.useCredential,
+                               URLCredential(user: String(text[..<colon.lowerBound]),
+                                             password: String(text[colon.upperBound...]),
+                                             persistence: .none))
+            return
+        }
+        completionHandler(.performDefaultHandling, nil)
     }
 }
 
@@ -207,7 +243,7 @@ private final class ProxyConnection: NSObject {
     /// 又不能串行到每次只发一块（那样会把转发限速成播放码率，起播明显变慢）
     private var pending = [Data]()
     private var inFlight = 0
-    private let maxInFlight = 6
+    private let maxInFlight = DeviceProfile.proxyMaxInFlight
 
     init(connection: NWConnection, remoteURL: URL, headers: [String: String]) {
         self.connection = connection

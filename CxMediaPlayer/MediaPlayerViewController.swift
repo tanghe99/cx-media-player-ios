@@ -960,13 +960,8 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     }
 
     /// AVFoundation 不支持（或大码率下表现差）的容器，直接用 VLC 解码
-    private static let vlcOnlyExtensions: Set<String> = [
-        "webm", "mkv", "avi", "flv", "wmv", "rm", "rmvb", "asf", "vob", "ogv",
-        "f4v", "ts", "m2ts", "mts", "mpg", "mpeg", "divx", "m2v", "hevc"
-    ]
-
     private func requiresVLC(_ name: String) -> Bool {
-        return Self.vlcOnlyExtensions.contains((name as NSString).pathExtension.lowercased())
+        return MediaTypes.requiresVLC(forName: name)
     }
 
     private func setControlsVisible(_ visible: Bool, animated: Bool) {
@@ -1427,7 +1422,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         resourceLoader = nil
         streamingRemote = false
 
-        let backend = VLCPlaybackBackend(url: url, headers: headers)
+        let backend = VLCPlaybackBackend(url: url, headers: headers, proxyMode: proxyMode)
         vlc = backend
         vlcMode = true
         backend.videoView.frame = playerContainer.bounds

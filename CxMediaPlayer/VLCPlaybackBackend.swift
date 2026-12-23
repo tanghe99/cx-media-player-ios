@@ -19,6 +19,8 @@ final class VLCPlaybackBackend: NSObject, VLCMediaPlayerDelegate {
     private var fillApplied = false
     private var playingIntent = true
     private var lastReportedPlaying: Bool?
+    /// 4K 高帧率下 libVLC 的 timeChanged 回调很密，节流进度刷新避免主线程被 UI 更新拖慢
+    private var lastProgressReport: TimeInterval = 0
 
     var onReady: (() -> Void)?
     var onProgress: ((_ current: Double, _ duration: Double) -> Void)?
@@ -55,7 +57,7 @@ final class VLCPlaybackBackend: NSObject, VLCMediaPlayerDelegate {
         return max(0, currentSeconds + remaining)
     }
 
-    init(url: URL, headers: [String: String]) {
+    init(url: URL, headers: [String: String], proxyMode: Bool = false) {
         videoView = UIView()
         videoView.backgroundColor = .black
         videoView.isUserInteractionEnabled = false
@@ -64,14 +66,20 @@ final class VLCPlaybackBackend: NSObject, VLCMediaPlayerDelegate {
         super.init()
         player.delegate = self
         player.drawable = videoView
-        // 本地回环代理已负责转发与预读，libVLC 只需很小的解码缓冲即可出首帧；
-        // 之前 1200ms 会让 4K 高码率必须先攒够约 1.2 秒数据才开播，是「转圈久」的主因
-        media.addOption(":network-caching=600")
+        // 本地回环代理已负责转发与预读，libVLC 只需较小的解码缓冲即可出首帧；
+        // iPhone Air（A19 Pro / 120Hz）适当加大到 900ms 换取 4K 连续播放不抖动
+        media.addOption(":network-caching=\(DeviceProfile.vlcNetworkCaching(proxyMode: proxyMode))")
         media.addOption(":file-caching=300")
         media.addOption(":http-reconnect")
         media.addOption(":no-tls-verify")
         media.addOption(":avcodec-hw=any")
         media.addOption(":avcodec-threads=0")
+        // 减少解码—显示的时钟抖动与排队延迟：4K 高帧率下画面更连贯
+        media.addOption(":clock-jitter=0")
+        media.addOption(":clock-synchro=0")
+        media.addOption(":no-video-title-show")
+        media.addOption(":drop-late-frames")
+        media.addOption(":skip-frames")
         player.media = media
     }
 
@@ -136,7 +144,14 @@ final class VLCPlaybackBackend: NSObject, VLCMediaPlayerDelegate {
         let target = Float(max(0, min(0.999, fraction)))
         guard abs(player.position - target) > 0.0005 else { return }
         player.position = target
-        // seek 后强制刷新一次进度，避免等 0.25s 计时器才显示新位置
+        // seek 后强制刷新一次进度，避免等计时器才显示新位置
+        reportProgress(force: true)
+    }
+
+    private func reportProgress(force: Bool = false) {
+        let now = Date.timeIntervalSinceReferenceDate
+        guard force || now - lastProgressReport >= 0.2 else { return }
+        lastProgressReport = now
         onProgress?(currentSeconds, durationSeconds)
     }
 
@@ -184,7 +199,7 @@ final class VLCPlaybackBackend: NSObject, VLCMediaPlayerDelegate {
             if (self.player.hasVideoOut || self.currentSeconds > 0) && !self.readyReported {
                 self.markReady()
             }
-            self.onProgress?(self.currentSeconds, self.durationSeconds)
+            self.reportProgress()
         }
     }
 
@@ -246,7 +261,7 @@ final class VLCPlaybackBackend: NSObject, VLCMediaPlayerDelegate {
             if self.currentSeconds > 0 && !self.readyReported {
                 self.markReady()
             }
-            self.onProgress?(self.currentSeconds, self.durationSeconds)
+            self.reportProgress()
         }
     }
 }

@@ -15,9 +15,13 @@
 - 导入文件：右上角 `+` 调用系统文件选择器，可一次导入多张图片/多个视频（自动重名处理）；同时在 Info.plist 开启了 `UIFileSharingEnabled` 和 `LSSupportsOpeningDocumentsInPlace`，可通过“文件”App 或电脑直接放入 Documents。
 - WebDAV 浏览：右上角 `WebDAV` 输入地址/用户名/密码（自动记住），PROPFIND 列表、子目录浏览。
 - WebDAV 上传：`WebDAVClient.upload` 用 `URLSession.uploadTask(fromFile:)` 流式 PUT（4K 大视频不占内存），带鉴权、自签证书放行与进度回调。
+- WebDAV 文件管理：长按任意文件/文件夹弹出菜单（重命名、创建副本、新建文件夹、详细信息、删除），删除前有二次确认；底层复用统一 DAV 会话实现 `DELETE` / `MOVE` / `COPY` / `MKCOL`，`Destination` 为完整绝对 URL、`Overwrite: F` 防止误覆盖。工具栏 `folder.badge.plus` 可直接新建文件夹；本机 Documents 目录同样支持长按删除/重命名/新建文件夹（用 FileManager）。删除或改名后会清除 4K 缩略图缓存并刷新列表。
+- 缩略图预览：图片用 `CGImageSource` 降采样；普通视频用 `AVAssetImageGenerator` 抽首帧；**4K WebM/VP9/AV1/MKV/AVI 等 AVFoundation 无法解码的格式**由 `VLCThumbnailGenerator` 借本地回环代理起一次静音短播放、用 libVLC 抓首帧快照，降采样后落磁盘缓存（Caches/VLCVideoThumbnails），串行/低并发 + 8 秒硬超时，不拖慢列表滚动。长按菜单的预览会放大显示已生成的缩略图。
 - SMB / FTP 浏览：SMB 通过 AMSMB2 列共享与目录，FTP 通过内置轻量客户端（控制连接 + PASV 数据连接）列目录；两者都把 `smb://` / `ftp://` 直连地址交给 VLC 边下边播，图片按需下载到缓存后显示缩略图与播放。
 - 4K 起播优化：VLC 专属格式（WebM 等）由本地回环 HTTP 代理取流，Basic 鉴权与自签证书交给已验证的 URLSession 处理，Range 精确转发；只在代理与直连双双失败时才退回整段下载缓存，避免 4K 大文件被误判降级。代理复用同一 URLSession 连接池、并发 delegate 队列、连接预热与有限并发发送（6 块），既不限速转发也不无限堆积缓冲；本地地址用纯 ASCII 固定路径，避免中文文件名导致静默退回直连。
-- 起播等待：VLC `network-caching` 600ms、`file-caching` 300ms，看门狗 10 秒（直连重试 6 秒），2.5 秒切阶段提示；原生路径 `preferredForwardBufferDuration` 3 秒、Range 分块 2MB，避免起播前攒几十 MB 数据。
+- 起播等待：VLC `file-caching` 300ms、`network-caching` 按设备分级（代理模式 600/900ms，直连 1200/1400ms），看门狗 10 秒（直连重试 6 秒），2.5 秒切阶段提示；原生路径 `preferredForwardBufferDuration` 3 秒、Range 分块 2MB，避免起播前攒几十 MB 数据。
+- 4K 播放丝滑：`clock-jitter=0` / `clock-synchro=0` / `drop-late-frames` / `skip-frames` 减少解码—显示排队抖动，VLC 进度回报节流到 0.2 秒避免主线程被 UI 更新拖慢；代理会话标记 `networkServiceType = .video`，连接预热任务补齐 Basic 鉴权与自签证书放行（此前预热任务握手必失败），连接池并发按设备分级（8–12）。
+- iPhone Air 适配：`Info.plist` 开启 `CADisableMinimumFrameDurationOnPhone` 解锁 ProMotion 120Hz；`DeviceProfile` 按屏幕原生分辨率（2736×1260）、最大刷新率、内存与核心数、发热状态分级，动态调节缩略图并发、内存缓存上限、代理连接数、VLC 网络缓存与动画时长；播放页继续使用 `safeAreaLayoutGuide` 适配灵动岛与 6.5 英寸屏。
 - 进度条拖动：拖动中只即时刷新时间文本，松手才提交一次 seek，并在 seek 后短暂忽略解码器回报的旧进度，避免 4K 网络流被连续 seek 请求堵死或滑块回跳。
 - 双指缩放：图片与视频（含 VLC 解码的 4K）均支持双指开合缩放、放大后双指/单指移动画面与惯性，菜单显示 2 秒规则不变。
 - 播放菜单：独立的透明点击层接收单击，加载提示层不拦截触摸；单击必定显示菜单并自动隐藏（2 秒），VLC 缓冲状态抖动不干预菜单计时。
@@ -41,7 +45,7 @@
 ## 与 Android 版的差异 / iOS 限制
 
 - iOS 不允许像 Android 那样扫描整机存储，只能访问 App 沙盒（Documents）和用户通过文件选择器/“文件”App 授权的文件。
-- 未实现压缩包、双栏管理等文件管理功能；SMB / FTP 已支持目录浏览与播放，但不含上传/重命名/删除等写操作。
+- 未实现压缩包解压、双栏管理；WebDAV 与本机 Documents 已支持删除/重命名/复制/新建文件夹，SMB / FTP 仍为只读（列目录与播放，不含写操作）。
 - 未实现“外挂字幕”等原播放器已有但本次未涉及的功能。
 
 ## 在 Mac 上编译
@@ -109,7 +113,9 @@ CxMediaPlayer-iOS/
 │  ├─ FTPClient.swift                      // 轻量 FTP 客户端：PASV 列目录与下载
 │  ├─ RemoteBrowserViewController.swift   // SMB/FTP 目录浏览与媒体播放入口
 │  ├─ MediaModels.swift                  // 媒体模型、类型判定、图片降采样加载
-│  ├─ WebDAVClient.swift                 // WebDAV PROPFIND / Basic Auth / XML 解析
+│  ├─ DeviceProfile.swift                // 设备能力画像：iPhone Air / ProMotion 120Hz / A19 Pro 分级参数
+│  ├─ VLCThumbnailGenerator.swift        // 4K WebM/VP9/AV1 首帧快照 + 磁盘缓存 + 超时保护
+│  ├─ WebDAVClient.swift                 // WebDAV PROPFIND / PUT / DELETE / MOVE / COPY / MKCOL / Basic Auth / XML 解析
 │  ├─ FileBrowserViewController.swift    // 本地与 WebDAV 文件列表、网格/列表/紧凑视图
 │  ├─ FileViewOptionsViewController.swift // 排列与排序设置
 │  ├─ WebDAVConnectViewController.swift  // WebDAV 连接表单（主机/端口/协议/账号）

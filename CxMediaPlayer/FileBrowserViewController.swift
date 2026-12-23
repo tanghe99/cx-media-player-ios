@@ -71,6 +71,8 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDataSou
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
+        // iPhone Air / A19 Pro 可缓存更多缩略图，滚动列表不重复抽帧
+        thumbnailCache.countLimit = DeviceProfile.isHighPerformance ? 240 : 120
         collectionView.frame = view.bounds
         collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         collectionView.dataSource = self
@@ -89,7 +91,10 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDataSou
         } else {
             let viewItem = UIBarButtonItem(image: viewOptionsImage(), style: .plain, target: self, action: #selector(viewOptionsTapped))
             viewItem.accessibilityLabel = "排列"
-            navigationItem.rightBarButtonItems = [viewItem]
+            let addFolderItem = UIBarButtonItem(image: UIImage(systemName: "folder.badge.plus"),
+                                                style: .plain, target: self, action: #selector(createFolderTapped))
+            addFolderItem.accessibilityLabel = "新建文件夹"
+            navigationItem.rightBarButtonItems = [addFolderItem, viewItem]
         }
         reloadData()
     }
@@ -326,8 +331,31 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDataSou
             }
         }
         if kind == .video {
-            // 视频：本地直接抽帧，远程通过边下边播的 ResourceLoader 抽取首帧
-            VideoThumbnails.load(entry: entry, maxDimension: dimension, completion: finish)
+            // 4K WebM/VP9/AV1 等 AVFoundation 不支持的容器直接走 VLC 快照，
+            // 省掉一次注定失败的 AVAssetImageGenerator 解析等待
+            if MediaTypes.requiresVLC(forName: entry.name),
+               let remote = entry.remoteURL,
+               let scheme = remote.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+                VLCThumbnailGenerator.shared.thumbnail(remoteURL: remote,
+                                                      headers: entry.headers,
+                                                      maxDimension: dimension,
+                                                      completion: finish)
+                return
+            }
+            // 其余视频：本地直接抽帧，远程通过边下边播的 ResourceLoader 抽取首帧；
+            // 抽帧失败（4K HEVC 10-bit 等）再回退到 VLC 首帧快照
+            VideoThumbnails.load(entry: entry, maxDimension: dimension) { [weak self] image in
+                if let image = image { finish(image); return }
+                guard let self = self,
+                      let remote = entry.remoteURL,
+                      let scheme = remote.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+                    finish(nil); return
+                }
+                VLCThumbnailGenerator.shared.thumbnail(remoteURL: remote,
+                                                       headers: entry.headers,
+                                                       maxDimension: dimension,
+                                                       completion: finish)
+            }
             return
         }
         guard let item = entry.mediaItem() else { finish(nil); return }
@@ -340,6 +368,264 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDataSou
             }
             finish(image)
         }
+    }
+
+    // MARK: - 文件管理（长按菜单 / 预览 / 删除 / 重命名 / 新建文件夹 / 副本）
+
+    private func fullPath(for entry: FileEntry) -> String {
+        return webdavPath.isEmpty ? entry.name : webdavPath + "/" + entry.name
+    }
+
+    private func localURL(for entry: FileEntry) -> URL? {
+        guard let directory = localDirectory else { return nil }
+        return directory.appendingPathComponent(entry.name)
+    }
+
+    func collectionView(_ collectionView: UICollectionView,
+                         contextMenuConfigurationForItemAt indexPath: IndexPath,
+                         point: CGPoint) -> UIContextMenuConfiguration? {
+        guard indexPath.item < entries.count else { return nil }
+        let entry = entries[indexPath.item]
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: { [weak self] in
+            self?.makePreviewController(for: entry)
+        }) { [weak self] _ in
+            guard let self = self else { return nil }
+            let rename = UIAction(title: "重命名", image: UIImage(systemName: "pencil")) { _ in
+                self.promptRename(entry)
+            }
+            let newFolder = UIAction(title: "新建文件夹", image: UIImage(systemName: "folder.badge.plus")) { _ in
+                self.promptCreateFolder()
+            }
+            let info = UIAction(title: "详细信息", image: UIImage(systemName: "info.circle")) { _ in
+                self.showInfo(entry)
+            }
+            var actions: [UIMenuElement] = [rename]
+            if !entry.isDirectory {
+                let duplicate = UIAction(title: "创建副本", image: UIImage(systemName: "doc.on.doc")) { _ in
+                    self.duplicate(entry)
+                }
+                actions.append(duplicate)
+            }
+            actions.append(contentsOf: [newFolder, info])
+            let destructive = UIAction(title: entry.isDirectory ? "删除文件夹" : "删除文件",
+                                        image: UIImage(systemName: "trash"),
+                                        attributes: .destructive) { _ in
+                self.confirmDelete(entry)
+            }
+            actions.append(UIMenu(title: "", options: .displayInline, children: [destructive]))
+            return UIMenu(title: entry.name, children: actions)
+        }
+    }
+
+    /// 长按预览：把已经生成的 4K 首帧缩略图放大显示
+    private func makePreviewController(for entry: FileEntry) -> UIViewController? {
+        let key = thumbnailKey(for: entry)
+        guard let image = thumbnailCache.object(forKey: key as NSString) else { return nil }
+        let controller = UIViewController()
+        controller.view.backgroundColor = .secondarySystemBackground
+        let imageView = UIImageView(image: image)
+        imageView.contentMode = .scaleAspectFit
+        imageView.clipsToBounds = true
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+        controller.view.addSubview(imageView)
+        let label = UILabel()
+        label.text = entry.name
+        label.font = .systemFont(ofSize: 14, weight: .medium)
+        label.textAlignment = .center
+        label.lineBreakMode = .byTruncatingMiddle
+        label.translatesAutoresizingMaskIntoConstraints = false
+        controller.view.addSubview(label)
+        NSLayoutConstraint.activate([
+            imageView.leadingAnchor.constraint(equalTo: controller.view.leadingAnchor, constant: 8),
+            imageView.trailingAnchor.constraint(equalTo: controller.view.trailingAnchor, constant: -8),
+            imageView.topAnchor.constraint(equalTo: controller.view.topAnchor, constant: 8),
+            label.topAnchor.constraint(equalTo: imageView.bottomAnchor, constant: 8),
+            label.leadingAnchor.constraint(equalTo: controller.view.leadingAnchor, constant: 8),
+            label.trailingAnchor.constraint(equalTo: controller.view.trailingAnchor, constant: -8),
+            label.bottomAnchor.constraint(equalTo: controller.view.bottomAnchor, constant: -8),
+            label.heightAnchor.constraint(equalToConstant: 20)
+        ])
+        let width: CGFloat = 300
+        let ratio = image.size.height / max(1, image.size.width)
+        controller.preferredContentSize = CGSize(width: width, height: min(440, width * ratio + 44))
+        return controller
+    }
+
+    private func confirmDelete(_ entry: FileEntry) {
+        let alert = UIAlertController(
+            title: entry.isDirectory ? "删除文件夹" : "删除文件",
+            message: "确定删除「\(entry.name)」？\(entry.isDirectory ? "文件夹内所有内容会一并删除。" : "")此操作不可撤销。",
+            preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(UIAlertAction(title: "删除", style: .destructive) { [weak self] _ in
+            self?.performDelete(entry)
+        })
+        present(alert, animated: true)
+    }
+
+    private func performDelete(_ entry: FileEntry) {
+        if let client = client {
+            client.delete(path: fullPath(for: entry)) { [weak self] result in
+                guard let self = self else { return }
+                switch result {
+                case .success: self.afterMutation(entry)
+                case .failure(let error): self.presentError(error.localizedDescription)
+                }
+            }
+        } else if let url = localURL(for: entry) {
+            do {
+                try FileManager.default.removeItem(at: url)
+                afterMutation(entry)
+            } catch {
+                presentError(error.localizedDescription)
+            }
+        }
+    }
+
+    private func promptRename(_ entry: FileEntry) {
+        let alert = UIAlertController(title: "重命名", message: nil, preferredStyle: .alert)
+        alert.addTextField { field in
+            field.text = entry.name
+            field.clearButtonMode = .whileEditing
+            field.autocorrectionType = .no
+        }
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(UIAlertAction(title: "确定", style: .default) { [weak self] _ in
+            guard let self = self else { return }
+            let newValue = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !newValue.isEmpty, newValue != entry.name, !newValue.contains("/") else { return }
+            guard !self.rawEntries.contains(where: { $0.name == newValue }) else {
+                self.presentError("已存在同名文件")
+                return
+            }
+            self.performRename(entry, newName: newValue)
+        })
+        present(alert, animated: true)
+    }
+
+    private func performRename(_ entry: FileEntry, newName: String) {
+        let newPath = webdavPath.isEmpty ? newName : webdavPath + "/" + newName
+        if let client = client {
+            client.move(fromPath: fullPath(for: entry), toPath: newPath) { [weak self] result in
+                guard let self = self else { return }
+                switch result {
+                case .success: self.afterMutation(entry)
+                case .failure(let error): self.presentError(error.localizedDescription)
+                }
+            }
+        } else if let source = localURL(for: entry), let directory = localDirectory {
+            do {
+                try FileManager.default.moveItem(at: source, to: directory.appendingPathComponent(newName))
+                afterMutation(entry)
+            } catch {
+                presentError(error.localizedDescription)
+            }
+        }
+    }
+
+    private func duplicate(_ entry: FileEntry) {
+        let newName = uniqueCopyName(for: entry)
+        let newPath = webdavPath.isEmpty ? newName : webdavPath + "/" + newName
+        if let client = client {
+            client.copy(fromPath: fullPath(for: entry), toPath: newPath) { [weak self] result in
+                guard let self = self else { return }
+                switch result {
+                case .success: self.reloadData()
+                case .failure(let error): self.presentError(error.localizedDescription)
+                }
+            }
+        } else if let source = localURL(for: entry), let directory = localDirectory {
+            do {
+                try FileManager.default.copyItem(at: source, to: directory.appendingPathComponent(newName))
+                reloadData()
+            } catch {
+                presentError(error.localizedDescription)
+            }
+        }
+    }
+
+    private func uniqueCopyName(for entry: FileEntry) -> String {
+        let ns = entry.name as NSString
+        let ext = ns.pathExtension
+        let base = ns.deletingPathExtension
+        let existing = Set(rawEntries.map { $0.name })
+        var candidate = ext.isEmpty ? "\(base) 副本" : "\(base) 副本.\(ext)"
+        var index = 2
+        while existing.contains(candidate) {
+            candidate = ext.isEmpty ? "\(base) 副本\(index)" : "\(base) 副本\(index).\(ext)"
+            index += 1
+        }
+        return candidate
+    }
+
+    @objc private func createFolderTapped() {
+        promptCreateFolder()
+    }
+
+    private func promptCreateFolder() {
+        let alert = UIAlertController(title: "新建文件夹", message: "将在当前目录中创建", preferredStyle: .alert)
+        alert.addTextField { field in
+            field.placeholder = "文件夹名称"
+            field.autocorrectionType = .no
+        }
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(UIAlertAction(title: "创建", style: .default) { [weak self] _ in
+            guard let self = self else { return }
+            let name = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !name.isEmpty, !name.contains("/") else { return }
+            guard !self.rawEntries.contains(where: { $0.name == name }) else {
+                self.presentError("已存在同名文件夹")
+                return
+            }
+            if let client = self.client {
+                client.createDirectory(name: name, inPath: self.webdavPath) { [weak self] result in
+                    guard let self = self else { return }
+                    switch result {
+                    case .success: self.reloadData()
+                    case .failure(let error): self.presentError(error.localizedDescription)
+                    }
+                }
+            } else if let directory = self.localDirectory {
+                do {
+                    try FileManager.default.createDirectory(at: directory.appendingPathComponent(name, isDirectory: true),
+                                                           withIntermediateDirectories: false)
+                    self.reloadData()
+                } catch {
+                    self.presentError(error.localizedDescription)
+                }
+            }
+        })
+        present(alert, animated: true)
+    }
+
+    private func showInfo(_ entry: FileEntry) {
+        var lines = ["名称：\(entry.name)",
+                     "类型：\(entry.isDirectory ? "文件夹" : (entry.kind == .image ? "图片" : (entry.kind == .video ? "视频" : "文件")))"]
+        if entry.size > 0 {
+            lines.append("大小：\(ByteCountFormatter.string(fromByteCount: entry.size, countStyle: .file))")
+        }
+        if let modified = entry.modified {
+            let formatter = DateFormatter()
+            formatter.dateStyle = .medium
+            formatter.timeStyle = .short
+            lines.append("修改时间：\(formatter.string(from: modified))")
+        }
+        if let remote = entry.remoteURL {
+            lines.append("位置：\(remote.absoluteString)")
+        }
+        let alert = UIAlertController(title: "详细信息", message: lines.joined(separator: "\n"), preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "好", style: .default))
+        present(alert, animated: true)
+    }
+
+    /// 删除 / 重命名后清理该文件的 4K 缩略图缓存并刷新列表
+    private func afterMutation(_ entry: FileEntry) {
+        if let remote = entry.remoteURL {
+            VLCThumbnailGenerator.shared.invalidate(remoteURL: remote)
+        }
+        thumbnailCache.removeAllObjects()
+        thumbnailInFlight.removeAll()
+        reloadData()
     }
 
     // MARK: - Import and WebDAV

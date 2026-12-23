@@ -56,11 +56,21 @@ enum MediaTypes {
         "vob", "ogv", "f4v", "hevc", "divx", "m2v"
     ]
 
+    /// AVFoundation 无法解码（或 4K 高码率下表现差）的容器，交给 VLC
+    private static let vlcOnlyExtensions: Set<String> = [
+        "webm", "mkv", "avi", "flv", "wmv", "rm", "rmvb", "asf", "vob", "ogv",
+        "f4v", "ts", "m2ts", "mts", "mpg", "mpeg", "divx", "m2v", "hevc"
+    ]
+
     static func kind(forName name: String) -> MediaKind? {
         let ext = (name as NSString).pathExtension.lowercased()
         if imageExtensions.contains(ext) { return .image }
         if videoExtensions.contains(ext) { return .video }
         return nil
+    }
+
+    static func requiresVLC(forName name: String) -> Bool {
+        return vlcOnlyExtensions.contains((name as NSString).pathExtension.lowercased())
     }
 }
 
