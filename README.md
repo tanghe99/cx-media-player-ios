@@ -40,6 +40,7 @@
   - 只遍历图片项，混合目录中会自动跳过视频；
   - 图片切换效果（设置页「切换效果」可选）：左右滑动（默认）、渐变淡入、黑场淡出、缩放淡入、翻转、上下推入、滑屏渐变（双画面）；
   - 幻灯片左右滑双 view 渐变：播放页在 `imageView` 之上叠加 `nextImageView`，按手指位移实时设置第二画面 `alpha`（0→1）与轻微横向滑入，旧画面轻微变暗；松手达阈值补完渐变后直接提交，未达阈值一起回弹。选择「滑屏渐变（双画面）」自动切换时同样走两个 view 交叉淡入。
+  - **9:16 竖版画框**：播放页所有画面层（`playerContainer` / `imageView` / `nextImageView`）贴在 `mediaFrame` 上：画框高度 = 屏高（即上下滑一屏的间距），宽度 = max(屏宽, 屏高×9/16)，居中后垂直铺满、水平超出部分由窗口裁掉；默认按竖版填充（`scaleAspectFill` / `resizeAspectFill`），相邻两屏首尾相接、无黑色间隔，`aspectratio` 按钮可切回完整显示。相邻封面未就绪时先铺不透明兜底画面，也不露纯黑。
   - **抖音式上下刷（照片 + 视频）**：普通模式上下滑是整屏分页吸附，不是淡入淡出。`nextImageView` 固定在当前画面下方/上方整整一屏处（`dualFadePaging`），整个 `stageView` 随手指 1:1 位移，两个画面无缝推入推出；松手按 `height * 0.12` 位移或 600 速度阈值以 0.26s 吸附到下一整屏，未达标回弹，首/末条用 0.3 橡胶阻尼。进入素材即后台预取前后两条画面（`neighborCovers`），图片预解码原图，视频用 `TransitionCoverLoader` 取首帧封面（预取缓存 → `VLCThumbnailGenerator` 磁盘缓存 → ResourceLoader 抽帧 → VLC 快照兜底）。提交视频时封面在 `showItem` 起播前就盖上，`showLoadingOverlay` 在封面展示期间不显示转圈，等 `hideLoadingOverlay()` 表示真正出帧再淡出（15 秒仍未出帧才恢复缓冲提示），实现「封面直接变画面」；滑动方向确定时还会用 `LocalStreamProxy.warmUp` 预连接下一条视频的 DNS/TLS/首个 Range（不切换代理目标、不断开当前播放）。封面始终拿不到时回退原有位移动画。
   - 设置保存在 `UserDefaults`，key 与 Android 原版一致（`slideshow_interval` / `slideshow_repeat` / `slideshow_shuffle`），切换效果为 `slideshow_transition`。
 - WebDAV 远程图片/视频直接流式加载（带 Basic Auth 头），无需先下载到本地。

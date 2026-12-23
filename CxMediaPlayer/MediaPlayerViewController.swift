@@ -16,6 +16,10 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     private var currentIndex: Int
 
     private let stageView = UIView()
+    /// 9:16 竖版画框：所有画面层都贴着它铺满，画框高度就是上下滑分页的一屏间距，
+    /// 相邻两屏首尾相接、垂直方向没有黑边；宽度超出屏幕的部分由 stageView 裁掉。
+    private let mediaFrame = UIView()
+    private var mediaFrameWidth: NSLayoutConstraint?
     /// 独立的点击接收层：置于控件层之下，保证 4K 缓冲时单击也能显示菜单
     private let tapArea = UIView()
     private var tapGesture: UITapGestureRecognizer?
@@ -193,7 +197,10 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         } else if UserDefaults.standard.bool(forKey: "video_repeat") {
             repeatMode = .all
         }
-        videoFillMode = UserDefaults.standard.bool(forKey: "video_fill_mode")
+        // 默认按 9:16 竖版填充（抖音式满屏），用户仍可用 aspectratio 按钮切回完整显示
+        videoFillMode = UserDefaults.standard.object(forKey: "video_fill_mode") == nil
+            ? true
+            : UserDefaults.standard.bool(forKey: "video_fill_mode")
         videoShuffle = UserDefaults.standard.bool(forKey: "video_shuffle")
         updateFunctionButtons()
         if !items.isEmpty {
@@ -224,6 +231,11 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        // 9:16 竖版画框随屏幕尺寸与旋转更新（值不变时不重复触发布局）
+        let targetWidth = mediaFrameSize().width
+        if let constraint = mediaFrameWidth, abs(constraint.constant - targetWidth) > 0.5 {
+            constraint.constant = targetWidth
+        }
         playerLayer?.frame = playerContainer.bounds
         vlc?.layout()
         topGradient.frame = topBar.bounds
@@ -232,10 +244,24 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
 
     // MARK: - Views
 
+    /// 9:16 竖版画框尺寸：高度铺满屏幕（即上下滑一屏的间距），宽度按 9:16 且不小于屏宽
+    private func mediaFrameSize() -> CGSize {
+        let bounds = view.bounds.width > 0 ? view.bounds : UIScreen.main.bounds
+        return CGSize(width: max(bounds.width, bounds.height * 9 / 16), height: bounds.height)
+    }
+
     private func setupViews() {
         stageView.backgroundColor = .black
+        // 不能 clipsToBounds：第二画面固定在 ±一屏处，靠 stageView 位移带进屏幕；
+        // 画框比屏幕宽出的部分由窗口自然裁切即可
+        stageView.clipsToBounds = false
         stageView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stageView)
+
+        mediaFrame.backgroundColor = .clear
+        mediaFrame.isUserInteractionEnabled = false
+        mediaFrame.translatesAutoresizingMaskIntoConstraints = false
+        stageView.addSubview(mediaFrame)
 
         playerContainer.backgroundColor = .black
         playerContainer.clipsToBounds = true
@@ -243,14 +269,14 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         stageView.addSubview(playerContainer)
 
         imageView.backgroundColor = .black
-        imageView.contentMode = .scaleAspectFit
+        imageView.contentMode = videoFillMode ? .scaleAspectFill : .scaleAspectFit
         imageView.clipsToBounds = true
         imageView.translatesAutoresizingMaskIntoConstraints = false
         stageView.addSubview(imageView)
 
         // 第二画面：透明背景只让图片内容淡入，避免整块黑底盖住旧画面
         nextImageView.backgroundColor = .clear
-        nextImageView.contentMode = .scaleAspectFit
+        nextImageView.contentMode = videoFillMode ? .scaleAspectFill : .scaleAspectFit
         nextImageView.clipsToBounds = true
         nextImageView.isUserInteractionEnabled = false
         nextImageView.alpha = 0
@@ -262,26 +288,35 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         tapArea.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(tapArea)
 
+        let frameWidth = mediaFrame.widthAnchor.constraint(equalToConstant: mediaFrameSize().width)
+        mediaFrameWidth = frameWidth
         NSLayoutConstraint.activate([
             stageView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             stageView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             stageView.topAnchor.constraint(equalTo: view.topAnchor),
             stageView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
-            playerContainer.leadingAnchor.constraint(equalTo: stageView.leadingAnchor),
-            playerContainer.trailingAnchor.constraint(equalTo: stageView.trailingAnchor),
-            playerContainer.topAnchor.constraint(equalTo: stageView.topAnchor),
-            playerContainer.bottomAnchor.constraint(equalTo: stageView.bottomAnchor),
+            // 9:16 竖版画框：高 = 屏高（也就是上下滑一屏的间距），宽 = 屏高 × 9/16，
+            // 但至少等于屏宽；居中后垂直方向铺满，两屏首尾相接没有黑色间隔
+            mediaFrame.centerXAnchor.constraint(equalTo: stageView.centerXAnchor),
+            mediaFrame.centerYAnchor.constraint(equalTo: stageView.centerYAnchor),
+            mediaFrame.heightAnchor.constraint(equalTo: stageView.heightAnchor),
+            frameWidth,
 
-            imageView.leadingAnchor.constraint(equalTo: stageView.leadingAnchor),
-            imageView.trailingAnchor.constraint(equalTo: stageView.trailingAnchor),
-            imageView.topAnchor.constraint(equalTo: stageView.topAnchor),
-            imageView.bottomAnchor.constraint(equalTo: stageView.bottomAnchor),
+            playerContainer.leadingAnchor.constraint(equalTo: mediaFrame.leadingAnchor),
+            playerContainer.trailingAnchor.constraint(equalTo: mediaFrame.trailingAnchor),
+            playerContainer.topAnchor.constraint(equalTo: mediaFrame.topAnchor),
+            playerContainer.bottomAnchor.constraint(equalTo: mediaFrame.bottomAnchor),
 
-            nextImageView.leadingAnchor.constraint(equalTo: stageView.leadingAnchor),
-            nextImageView.trailingAnchor.constraint(equalTo: stageView.trailingAnchor),
-            nextImageView.topAnchor.constraint(equalTo: stageView.topAnchor),
-            nextImageView.bottomAnchor.constraint(equalTo: stageView.bottomAnchor),
+            imageView.leadingAnchor.constraint(equalTo: mediaFrame.leadingAnchor),
+            imageView.trailingAnchor.constraint(equalTo: mediaFrame.trailingAnchor),
+            imageView.topAnchor.constraint(equalTo: mediaFrame.topAnchor),
+            imageView.bottomAnchor.constraint(equalTo: mediaFrame.bottomAnchor),
+
+            nextImageView.leadingAnchor.constraint(equalTo: mediaFrame.leadingAnchor),
+            nextImageView.trailingAnchor.constraint(equalTo: mediaFrame.trailingAnchor),
+            nextImageView.topAnchor.constraint(equalTo: mediaFrame.topAnchor),
+            nextImageView.bottomAnchor.constraint(equalTo: mediaFrame.bottomAnchor),
 
             tapArea.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tapArea.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -973,7 +1008,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
 
     /// 限制放大后的平移范围，避免图片/视频画面被拖出屏幕
     private func clampedZoomTranslation(_ translation: CGPoint, scale: CGFloat) -> CGPoint {
-        let bounds = view.bounds.size
+        let bounds = mediaFrameSize()
         guard bounds.width > 0, bounds.height > 0 else { return translation }
         var contentW: CGFloat
         var contentH: CGFloat
@@ -1254,6 +1289,8 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         UserDefaults.standard.set(videoFillMode, forKey: "video_fill_mode")
         playerLayer?.videoGravity = videoFillMode ? .resizeAspectFill : .resizeAspect
         vlc?.setFill(videoFillMode)
+        imageView.contentMode = videoFillMode ? .scaleAspectFill : .scaleAspectFit
+        nextImageView.contentMode = videoFillMode ? .scaleAspectFill : .scaleAspectFit
         updateFunctionButtons()
         scheduleAutoHide()
     }
@@ -1997,8 +2034,30 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             prepareDualFade(for: expected, direction: forward ? 1 : -1, vertical: vertical)
         }
         // 抖音式分页不做 alpha 渐变：两个画面始终不透明，靠 1:1 位移完成推入
-        if !dualFadePaging {
+        if dualFadePaging {
+            installPagingPlaceholder()
+        } else {
             applyDualFadeProgress(abs(translation) / (extent * 0.55))
+        }
+    }
+
+    /// 相邻封面尚未解码出来时，先给第二屏一个不透明画面，避免两屏之间露出纯黑间隔
+    private func installPagingPlaceholder() {
+        guard dualFadePaging, dualFadeImage == nil else { return }
+        nextImageView.image = pagingPlaceholderImage()
+        nextImageView.alpha = 1
+        nextImageView.isHidden = false
+        nextImageView.transform = CGAffineTransform(
+            translationX: 0, y: dualFadeDirection * view.bounds.height)
+    }
+
+    private func pagingPlaceholderImage() -> UIImage {
+        if let current = imageView.image { return current }
+        if let cached = neighborCovers[currentIndex] { return cached }
+        let size = CGSize(width: 8, height: 8)
+        return UIGraphicsImageRenderer(size: size).image { ctx in
+            UIColor(white: 0.06, alpha: 1).setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
         }
     }
 
@@ -2039,8 +2098,18 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
                 }
             }
         } else {
+            let paging = dualFadePaging
+            let direction = dualFadeDirection
+            let placeholder = paging ? pagingPlaceholderImage() : nil
             resetDualFade()
             stageView.transform = .identity
+            if paging, let placeholder = placeholder {
+                nextImageView.image = placeholder
+                nextImageView.alpha = 1
+                nextImageView.isHidden = false
+                nextImageView.transform = CGAffineTransform(
+                    translationX: 0, y: direction * view.bounds.height)
+            }
             switchTo(index, direction: index > currentIndex ? -1 : 1, horizontal: horizontal)
         }
     }
