@@ -23,6 +23,8 @@ final class VLCPlaybackBackend: NSObject, VLCMediaPlayerDelegate {
     private var lastProgressReport: TimeInterval = 0
 
     var onReady: (() -> Void)?
+    /// 首帧已真正有视频输出：播放页据此撤销过渡封面，避免提前露出黑底
+    var onFirstFrame: (() -> Void)?
     var onProgress: ((_ current: Double, _ duration: Double) -> Void)?
     var onPlayingChanged: ((_ playing: Bool) -> Void)?
     var onEnded: (() -> Void)?
@@ -108,6 +110,8 @@ final class VLCPlaybackBackend: NSObject, VLCMediaPlayerDelegate {
         watchdog?.invalidate()
         watchdog = Timer.scheduledTimer(withTimeInterval: watchdogSeconds, repeats: false) { [weak self] _ in
             guard let self = self, !self.readyReported else { return }
+            // 已有视频输出时只是轮询错过，不能误判失败并降级整段下载
+            if self.player.hasVideoOut { self.markReady(); return }
             self.reportFailure("解码器打开超时，请确认服务器地址、账号与视频格式")
         }
     }
@@ -198,7 +202,9 @@ final class VLCPlaybackBackend: NSObject, VLCMediaPlayerDelegate {
         // 让封面在真正出画后尽快淡出，缩短上下滑后的「停一下」观感
         progressTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
             guard let self = self else { return }
-            if (self.player.hasVideoOut || self.currentSeconds > 0) && !self.readyReported {
+            // hasVideoOut 才代表视频输出已建立；只用状态 .playing 或时间推进
+            // 判就绪会早于实际出画，让封面提前淡出而闪黑
+            if self.player.hasVideoOut && !self.readyReported {
                 self.markReady()
             }
             self.reportProgress()
@@ -212,6 +218,7 @@ final class VLCPlaybackBackend: NSObject, VLCMediaPlayerDelegate {
         watchdog = nil
         DispatchQueue.main.async { [weak self] in
             self?.onReady?()
+            self?.onFirstFrame?()
         }
     }
 
@@ -232,7 +239,8 @@ final class VLCPlaybackBackend: NSObject, VLCMediaPlayerDelegate {
             guard let self = self else { return }
             switch self.player.state {
             case .playing:
-                self.markReady()
+                // 不在这里 markReady：libVLC 报 .playing 时首帧往往还没渲染，
+                // 交给 startProgressTimer 的 hasVideoOut 轮询来判定
                 self.notifyPlaying(true)
             case .paused:
                 self.notifyPlaying(false)
@@ -260,7 +268,8 @@ final class VLCPlaybackBackend: NSObject, VLCMediaPlayerDelegate {
     func mediaPlayerTimeChanged(_ aNotification: Notification) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
-            if self.currentSeconds > 0 && !self.readyReported {
+            // 与 progressTimer 保持同一判据：只有真正有视频输出才算首帧
+            if self.player.hasVideoOut && !self.readyReported {
                 self.markReady()
             }
             self.reportProgress()

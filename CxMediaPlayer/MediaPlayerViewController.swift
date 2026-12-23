@@ -140,6 +140,9 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     /// 视频切换后留存的过渡封面，等播放器出帧再淡出
     private var transitionCoverToken = 0
     private var coverInstalledAt: Date = .distantPast
+    /// AVPlayerLayer 真正可显示首帧的 KVO；VLC 走后端 hasVideoOut 回调
+    private var firstFrameObservation: NSKeyValueObservation?
+    private var firstFrameHandledToken = -1
     /// 预取的相邻素材画面（只保留 currentIndex ± 1），让抖音式滑动一开始就有第二画面
     private var neighborCovers: [Int: UIImage] = [:]
     private var prefetchToken = 0
@@ -1365,6 +1368,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
 
         loadToken += 1
         let token = loadToken
+        firstFrameHandledToken = -1
         resetZoom()
         stageView.transform = .identity
         imageView.image = nil
@@ -1384,7 +1388,9 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         downloadFallbackUsed = false
         proxyMode = false
         directFallbackUsed = false
-        hideLoadingOverlay()
+        // 这里只是清理上一次的转圈，绝不是出帧信号：不能触发封面淡出，
+        // 否则封面会在 4K 首帧之前消失，露出黑色播放器容器（滑动后一瞬间闪黑）
+        hideLoadingOverlay(fadeCover: false)
 
         refreshPanelVisibility()
         progressSlider.value = 0
@@ -1510,9 +1516,14 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
 
         backend.onReady = { [weak self] in
             guard let self = self, self.loadToken == token else { return }
-            self.hideLoadingOverlay()
+            self.hideLoadingOverlay(fadeCover: false)
             self.updatePlayPauseIcon()
             if self.controlsVisible { self.scheduleAutoHide() }
+        }
+        // 只有 libVLC 真正有视频输出（首帧已可显示）才撤封面，避免状态先于画面
+        backend.onFirstFrame = { [weak self] in
+            guard let self = self, self.loadToken == token else { return }
+            self.firstFrameDidAppear()
         }
         backend.onProgress = { [weak self] current, duration in
             guard let self = self, self.loadToken == token else { return }
@@ -1582,7 +1593,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
                 guard let self = self, self.loadToken == token else { return }
                 switch item.status {
                 case .readyToPlay:
-                    self.hideLoadingOverlay()
+                    self.hideLoadingOverlay(fadeCover: false)
                 case .failed:
                     // 原生解码失败（4K HEVC/编码/容器不支持、服务器不支持 Range 等）
                     // 优先切 VLC 解码，避免为 4K 大文件做整段下载
@@ -1630,7 +1641,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             guard let self = self, self.loadToken == token else { return }
             switch result {
             case .success(let url):
-                self.hideLoadingOverlay()
+                self.hideLoadingOverlay(fadeCover: false)
                 if self.requiresVLC(item.name) || self.vlcFallbackUsed {
                     self.startVLCPlayback(url: url, headers: [:], token: token)
                 } else {
@@ -1660,12 +1671,22 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         loadingSpinner.startAnimating()
     }
 
-    private func hideLoadingOverlay() {
+    /// fadeCover 只应给「真正渲染出第一帧」的调用方置 true。
+    /// 起手清理、下载完成、播放器状态就绪都不是出帧，提前淡出封面必然闪黑。
+    private func hideLoadingOverlay(fadeCover: Bool = true) {
         loadingSpinner.stopAnimating()
         loadingView.isHidden = true
         loadingLabel.text = nil
-        // 播放器真正出帧时立即淡出视频过渡封面，形成「封面 → 画面」的无黑帧衔接
-        fadeOutTransitionCover()
+        if fadeCover { fadeOutTransitionCover() }
+    }
+
+    /// AVPlayerLayer.isReadyForDisplay / VLC hasVideoOut 触发：此时底层已有画面，
+    /// 撤掉封面才不会出现任何黑帧
+    private func firstFrameDidAppear() {
+        guard firstFrameHandledToken != loadToken else { return }
+        firstFrameHandledToken = loadToken
+        firstFrameObservation = nil
+        hideLoadingOverlay()
     }
 
     private func showPlaybackError(_ message: String) {
@@ -1701,7 +1722,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             DispatchQueue.main.async {
                 guard let self = self, self.loadToken == token else { return }
                 if item.status == .readyToPlay {
-                    self.hideLoadingOverlay()
+                    self.hideLoadingOverlay(fadeCover: false)
                 } else if item.status == .failed {
                     self.handleAVPlaybackFailure(item.error, token: token)
                 }
@@ -1721,6 +1742,13 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         playerContainer.layer.addSublayer(layer)
         playerLayer = layer
         player = newPlayer
+
+        // AVPlayerItem.readyToPlay 只表示「可以播」，此时图层可能还没有画面；
+        // isReadyForDisplay 才是首帧已渲染的信号，用它撤封面才不会闪黑
+        firstFrameObservation = layer.observe(\.isReadyForDisplay, options: [.new]) { [weak self] observed, _ in
+            guard observed.isReadyForDisplay else { return }
+            DispatchQueue.main.async { self?.firstFrameDidAppear() }
+        }
 
         updatePlayPauseIcon()
         updateFunctionButtons()
@@ -1806,6 +1834,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             player.removeTimeObserver(observer)
         }
         timeObserver = nil
+        firstFrameObservation = nil
         timeControlObservation = nil
         durationObservation = nil
         itemObservation = nil
@@ -1834,7 +1863,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         resourceLoader?.cancelAll()
         resourceLoader = nil
         currentMediaItem = nil
-        hideLoadingOverlay()
+        hideLoadingOverlay(fadeCover: false)
     }
 
     // MARK: - Switching
@@ -2100,21 +2129,22 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     private func fadeOutTransitionCover() {
         // 手势期间 nextImageView 是抖音式分页的第二画面，绝不能被旧的出帧回调淡出
         guard !dualFadeInteractive, !dualFadePaging else { return }
-        // showItem 起手的 hideLoadingOverlay 与封面安装只差几毫秒，不是出帧信号。
-        // 若真出帧恰好早于 0.15 秒，不能丢掉这次信号（否则封面会卡住十几秒），
-        // 稍后重试一次即可，让「封面 → 画面」始终在首帧那一刻衔接
+        // 只有真首帧信号会走到这里。若首帧恰好早于 0.15 秒就出画，
+        // 不能丢掉这次信号（否则封面会卡住十几秒），稍后重试一次；
+        // 重放时仍要确认属于同一条素材的首帧信号，绝不把封面交给定时器提前撤掉
         let elapsed = Date().timeIntervalSince(coverInstalledAt)
         if elapsed <= 0.15 {
             DispatchQueue.main.asyncAfter(deadline: .now() + (0.16 - elapsed)) { [weak self] in
-                self?.fadeOutTransitionCover()
+                guard let self = self, self.firstFrameHandledToken == self.loadToken else { return }
+                self.fadeOutTransitionCover()
             }
             return
         }
         guard !nextImageView.isHidden, nextImageView.image != nil else { return }
         transitionCoverToken += 1
         coverInstalledAt = .distantPast
-        // 封面淡出加快到 0.18 秒，减少「封面停住再变画面」的停顿观感
-        UIView.animate(withDuration: 0.18, delay: 0,
+        // 底层此刻已有首帧画面，直接快速撤掉封面，不留渐隐到黑底的变暗区间
+        UIView.animate(withDuration: 0.12, delay: 0,
                        options: [.curveEaseOut, .beginFromCurrentState]) {
             self.nextImageView.alpha = 0
         } completion: { [weak self] _ in
