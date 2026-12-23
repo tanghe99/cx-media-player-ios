@@ -39,8 +39,8 @@
   - 循环播放、随机播放；
   - 只遍历图片项，混合目录中会自动跳过视频；
   - 图片切换效果（设置页「切换效果」可选）：左右滑动（默认）、渐变淡入、黑场淡出、缩放淡入、翻转、上下推入、滑屏渐变（双画面）；
-  - 滑屏双 view 渐变：播放页在 `imageView` 之上叠加 `nextImageView`，按手指位移实时设置第二画面 `alpha`（0→1）与沿滑屏轴的轻微滑入，旧画面轻微变暗；松手达阈值补完渐变后直接提交，未达阈值一起回弹。
-  - **上下滑双 view 丝滑切换（照片 + 视频）**：普通模式上下滑切换素材时同样走双 view 交叉渐变（`dualFadeVertical` 把滑入方向改为 Y 轴，跟手位移压到 0.55）；图片预解码原图，视频用 `TransitionCoverLoader` 取首帧封面（先命中 `VLCThumbnailGenerator` 磁盘缓存同步上屏，未命中则后台走 ResourceLoader 抽帧 → VLC 快照兜底）。松手提交视频时封面继续盖住播放器，等 `hideLoadingOverlay()` 表示真正出帧再淡出，另有 1.2 秒兜底，避免黑屏/转圈；封面拿不到时回退原有位移动画。选择「滑屏渐变（双画面）」自动切换时同样走两个 view 交叉淡入；
+  - 幻灯片左右滑双 view 渐变：播放页在 `imageView` 之上叠加 `nextImageView`，按手指位移实时设置第二画面 `alpha`（0→1）与轻微横向滑入，旧画面轻微变暗；松手达阈值补完渐变后直接提交，未达阈值一起回弹。选择「滑屏渐变（双画面）」自动切换时同样走两个 view 交叉淡入。
+  - **抖音式上下刷（照片 + 视频）**：普通模式上下滑是整屏分页吸附，不是淡入淡出。`nextImageView` 固定在当前画面下方/上方整整一屏处（`dualFadePaging`），整个 `stageView` 随手指 1:1 位移，两个画面无缝推入推出；松手按 `height * 0.12` 位移或 600 速度阈值以 0.26s 吸附到下一整屏，未达标回弹，首/末条用 0.3 橡胶阻尼。进入素材即后台预取前后两条画面（`neighborCovers`），图片预解码原图，视频用 `TransitionCoverLoader` 取首帧封面（预取缓存 → `VLCThumbnailGenerator` 磁盘缓存 → ResourceLoader 抽帧 → VLC 快照兜底）。提交视频时封面继续盖住播放器，等 `hideLoadingOverlay()` 表示真正出帧再淡出，另有 1.2 秒兜底，避免黑屏/转圈；封面始终拿不到时回退原有位移动画。
   - 设置保存在 `UserDefaults`，key 与 Android 原版一致（`slideshow_interval` / `slideshow_repeat` / `slideshow_shuffle`），切换效果为 `slideshow_transition`。
 - WebDAV 远程图片/视频直接流式加载（带 Basic Auth 头），无需先下载到本地。
 
