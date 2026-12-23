@@ -8,6 +8,7 @@ enum SlideshowTransition: Int, CaseIterable {
     case zoom = 3             // 缩放淡入
     case flip = 4             // 翻转
     case pushUp = 5           // 上下推入
+    case dualFade = 6         // 滑屏渐变（两个 view 交叉过渡）
 
     var title: String {
         switch self {
@@ -17,6 +18,7 @@ enum SlideshowTransition: Int, CaseIterable {
         case .zoom: return "缩放淡入"
         case .flip: return "翻转"
         case .pushUp: return "上下推入"
+        case .dualFade: return "滑屏渐变（双画面）"
         }
     }
 

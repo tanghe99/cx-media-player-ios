@@ -21,6 +21,8 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     private var tapGesture: UITapGestureRecognizer?
     private let playerContainer = UIView()
     private let imageView = UIImageView()
+    /// 滑屏渐变过渡用的第二个画面 view：与 imageView 完全重叠，靠 alpha 交叉渐变
+    private let nextImageView = UIImageView()
     private var playerLayer: AVPlayerLayer?
     private var player: AVPlayer?
 
@@ -124,6 +126,14 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     private var slideRepeat = false
     private var slideShuffle = false
     private var slideTransition: SlideshowTransition = .slide
+
+    // MARK: 双 view 渐变过渡状态
+    private var dualFadeToken = 0
+    private var dualFadeTargetIndex: Int?
+    private var dualFadeImage: UIImage?
+    private var dualFadeProgress: CGFloat = 0
+    private var dualFadeDirection: CGFloat = 1   // 下一张从右侧轻微滑入为 1
+    private var dualFadeInteractive = false
 
     private let accentColor = UIColor(red: 0.32, green: 0.60, blue: 1.0, alpha: 1.0)
 
@@ -229,6 +239,16 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         imageView.translatesAutoresizingMaskIntoConstraints = false
         stageView.addSubview(imageView)
 
+        // 第二画面：透明背景只让图片内容淡入，避免整块黑底盖住旧画面
+        nextImageView.backgroundColor = .clear
+        nextImageView.contentMode = .scaleAspectFit
+        nextImageView.clipsToBounds = true
+        nextImageView.isUserInteractionEnabled = false
+        nextImageView.alpha = 0
+        nextImageView.isHidden = true
+        nextImageView.translatesAutoresizingMaskIntoConstraints = false
+        stageView.addSubview(nextImageView)
+
         tapArea.backgroundColor = .clear
         tapArea.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(tapArea)
@@ -248,6 +268,11 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             imageView.trailingAnchor.constraint(equalTo: stageView.trailingAnchor),
             imageView.topAnchor.constraint(equalTo: stageView.topAnchor),
             imageView.bottomAnchor.constraint(equalTo: stageView.bottomAnchor),
+
+            nextImageView.leadingAnchor.constraint(equalTo: stageView.leadingAnchor),
+            nextImageView.trailingAnchor.constraint(equalTo: stageView.trailingAnchor),
+            nextImageView.topAnchor.constraint(equalTo: stageView.topAnchor),
+            nextImageView.bottomAnchor.constraint(equalTo: stageView.bottomAnchor),
 
             tapArea.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tapArea.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -676,6 +701,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         switch gesture.state {
         case .began:
             panMode = .undecided
+            resetDualFade()
             imageView.layer.removeAllAnimations()
             playerContainer.layer.removeAllAnimations()
             panStartBrightness = currentBrightness()
@@ -694,6 +720,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
                 if panMode == .page {
                     stageView.transform = .identity
                 }
+                resetDualFade()
                 panMode = .none
                 return
             }
@@ -732,7 +759,9 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             case .page:
                 if items.count > 1 {
                     if panAxisHorizontal {
-                        stageView.transform = CGAffineTransform(translationX: translation.x * 0.9, y: 0)
+                        // 幻灯片模式：两个画面 view 随手指交叉渐变，位移仍保留跟手感
+                        if slideshowActive { updateInteractiveDualFade(translationX: translation.x, width: width) }
+                        stageView.transform = CGAffineTransform(translationX: translation.x * 0.55, y: 0)
                     } else {
                         stageView.transform = CGAffineTransform(translationX: 0, y: translation.y * 0.9)
                     }
@@ -769,14 +798,21 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
                     let velocityX = gesture.velocity(in: view).x
                     let threshold = width * 0.18
                     if (translation.x < -threshold || velocityX < -800) && currentIndex < items.count - 1 {
-                        switchTo(currentIndex + 1, direction: -1, horizontal: true)
+                        commitPageSwitch(to: currentIndex + 1, horizontal: true)
                     } else if (translation.x > threshold || velocityX > 800) && currentIndex > 0 {
-                        switchTo(currentIndex - 1, direction: 1, horizontal: true)
+                        commitPageSwitch(to: currentIndex - 1, horizontal: true)
                     } else {
                         UIView.animate(withDuration: 0.25, delay: 0,
                                        usingSpringWithDamping: 0.85, initialSpringVelocity: 0.5,
-                                       options: []) {
+                                       options: [.beginFromCurrentState]) {
                             self.stageView.transform = .identity
+                            self.nextImageView.alpha = 0
+                            self.nextImageView.transform = .identity
+                            self.imageView.alpha = 1
+                        } completion: { _ in
+                            self.resetDualFade()
+                            // 手势取消可能打断自动渐变，重新排下一次切换
+                            if self.slideshowActive { self.scheduleSlideshow() }
                         }
                     }
                 } else {
@@ -1290,7 +1326,8 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
 
     // MARK: - Media display
 
-    private func showItem(at index: Int, transition: SlideshowTransition? = nil) {
+    private func showItem(at index: Int, transition: SlideshowTransition? = nil,
+                           preloadedImage: UIImage? = nil) {
         guard items.indices.contains(index) else { return }
         currentIndex = index
         let item = items[index]
@@ -1308,6 +1345,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         imageView.isHidden = true
         imageView.alpha = 1
         imageView.layer.removeAllAnimations()
+        resetDualFade()
 
         releasePlayer()
         streamingRemote = false
@@ -1333,6 +1371,12 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
 
         if item.kind == .image {
             imageView.isHidden = false
+            if let preloaded = preloadedImage {
+                // 双 view 渐变已把下一张解码好，直接落到主画面避免二次加载闪黑
+                imageView.image = preloaded
+                if slideshowActive { scheduleSlideshow() }
+                return
+            }
             let bounds = view.bounds.width > 0 ? view.bounds : UIScreen.main.bounds
             let screenScale = UIScreen.main.scale
             let maxDimension = max(720, min(4096, max(bounds.width, bounds.height) * screenScale))
@@ -1778,6 +1822,133 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         }
     }
 
+    // MARK: - 双 view 滑屏渐变过渡
+
+    /// 两个画面 view 叠加：imageView 是旧画面，nextImageView 是下一张，
+    /// 靠 nextImageView.alpha 0→1 + 轻微横向位移做交叉渐变，滑屏手势可实时驱动进度。
+    private func resetDualFade() {
+        dualFadeToken += 1
+        dualFadeTargetIndex = nil
+        dualFadeImage = nil
+        dualFadeProgress = 0
+        dualFadeInteractive = false
+        nextImageView.layer.removeAllAnimations()
+        nextImageView.alpha = 0
+        nextImageView.transform = .identity
+        nextImageView.image = nil
+        nextImageView.isHidden = true
+        imageView.alpha = 1
+    }
+
+    private func dualFadeMaxDimension() -> CGFloat {
+        let bounds = view.bounds.width > 0 ? view.bounds : UIScreen.main.bounds
+        let scale = UIScreen.main.scale
+        return max(720, min(4096, max(bounds.width, bounds.height) * scale))
+    }
+
+    /// 预加载相邻图片；解码完成后按当前手势进度显示第二画面
+    private func prepareDualFade(for index: Int, direction: CGFloat) {
+        guard items.indices.contains(index), items[index].kind == .image else { return }
+        dualFadeTargetIndex = index
+        dualFadeDirection = direction
+        dualFadeToken += 1
+        let token = dualFadeToken
+        let dimension = dualFadeMaxDimension()
+        let item = items[index]
+        DispatchQueue.global(qos: .userInitiated).async {
+            let image = ImageLoader.load(item: item, maxDimension: dimension)
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, token == self.dualFadeToken,
+                      self.dualFadeTargetIndex == index else { return }
+                guard let image = image else { return }
+                self.dualFadeImage = image
+                self.nextImageView.image = image
+                self.nextImageView.isHidden = false
+                self.applyDualFadeProgress(self.dualFadeProgress)
+            }
+        }
+    }
+
+    private func applyDualFadeProgress(_ progress: CGFloat) {
+        let p = max(0, min(1, progress))
+        dualFadeProgress = p
+        guard dualFadeImage != nil else { return }
+        nextImageView.alpha = p
+        let shift = dualFadeDirection * view.bounds.width * 0.06 * (1 - p)
+        nextImageView.transform = CGAffineTransform(translationX: shift, y: 0)
+        imageView.alpha = 1 - 0.28 * p
+    }
+
+    /// 幻灯片模式下左右滑：手指位置实时驱动两个 view 的渐变比例
+    private func updateInteractiveDualFade(translationX: CGFloat, width: CGFloat) {
+        guard abs(translationX) > 4 else { return }
+        let forward = translationX < 0
+        let expected = currentIndex + (forward ? 1 : -1)
+        if let target = dualFadeTargetIndex, target != expected {
+            resetDualFade()
+            return
+        }
+        if dualFadeTargetIndex == nil {
+            guard items.indices.contains(expected), items[expected].kind == .image else { return }
+            dualFadeInteractive = true
+            prepareDualFade(for: expected, direction: forward ? 1 : -1)
+        }
+        applyDualFadeProgress(abs(translationX) / (width * 0.55))
+    }
+
+    /// 松手后：已备好第二画面就把渐变补完，否则回退到原有位移动画
+    private func commitPageSwitch(to index: Int, horizontal: Bool) {
+        if dualFadeInteractive, dualFadeTargetIndex == index, let image = dualFadeImage {
+            UIView.animate(withDuration: 0.24, delay: 0,
+                           options: [.curveEaseOut, .beginFromCurrentState]) {
+                self.stageView.transform = .identity
+                self.nextImageView.alpha = 1
+                self.nextImageView.transform = .identity
+                self.imageView.alpha = 0.72
+            } completion: { _ in
+                self.showItem(at: index, preloadedImage: image)
+            }
+        } else {
+            resetDualFade()
+            stageView.transform = .identity
+            switchTo(index, direction: index > currentIndex ? -1 : 1, horizontal: horizontal)
+        }
+    }
+
+    /// 自动幻灯片选用「滑屏渐变（双画面）」时：下一张淡入 + 轻微滑入
+    private func switchWithDualViewFade(to index: Int) {
+        guard items.indices.contains(index) else { return }
+        if controlsVisible { setControlsVisible(false, animated: false) }
+        let item = items[index]
+        guard item.kind == .image else { showItem(at: index); return }
+        dualFadeToken += 1
+        let token = dualFadeToken
+        let dimension = dualFadeMaxDimension()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let image = ImageLoader.load(item: item, maxDimension: dimension)
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, token == self.dualFadeToken else { return }
+                guard let image = image else { self.showItem(at: index); return }
+                self.dualFadeImage = image
+                self.dualFadeTargetIndex = index
+                self.dualFadeDirection = index > self.currentIndex ? 1 : -1
+                self.nextImageView.image = image
+                self.nextImageView.alpha = 0
+                self.nextImageView.isHidden = false
+                self.nextImageView.transform = CGAffineTransform(
+                    translationX: self.dualFadeDirection * self.view.bounds.width * 0.06, y: 0)
+                UIView.animate(withDuration: 0.72, delay: 0,
+                               options: [.curveEaseInOut, .beginFromCurrentState]) {
+                    self.nextImageView.alpha = 1
+                    self.nextImageView.transform = .identity
+                    self.imageView.alpha = 0.72
+                } completion: { _ in
+                    self.showItem(at: index, preloadedImage: image)
+                }
+            }
+        }
+    }
+
     @objc private func goBack() {
         cleanup()
         if let navigation = navigationController, navigation.viewControllers.first !== self {
@@ -1873,6 +2044,8 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     private func stopSlideshow() {
         slideshowTimer?.invalidate()
         slideshowTimer = nil
+        // 取消进行中的双 view 预加载 / 渐变，停止后不再自动翻到下一张
+        resetDualFade()
         if slideshowActive {
             slideshowActive = false
             updateSlideshowButton()
@@ -1928,6 +2101,9 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         }
         if target == currentIndex {
             scheduleSlideshow()
+        } else if slideTransition == .dualFade {
+            // 两个 view 交叉渐变 + 轻微滑入
+            switchWithDualViewFade(to: target)
         } else if slideTransition.usesStageSlide {
             // 位移动画：左右滑动（默认）或上下推入
             let direction: CGFloat = target > currentIndex ? -1 : 1
