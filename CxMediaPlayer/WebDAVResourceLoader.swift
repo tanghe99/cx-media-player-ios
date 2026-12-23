@@ -90,8 +90,9 @@ private final class StreamTask: NSObject, URLSessionDataDelegate {
     private var remainingBytes: Int64 = -1
 
     /// 单次 Range 请求上限：4K 原片常达数 GB，AVPlayer 的"读到文件末尾"请求
-    /// 若一次拉完整个文件会耗尽缓冲与内存，这里按块响应，播到哪取到哪
-    private static let maxChunkBytes: Int64 = 8 * 1024 * 1024
+    /// 若一次拉完整个文件会耗尽缓冲与内存，这里按块响应，播到哪取到哪。
+    /// 2MB 小块让首帧更快拿到数据（8MB 时每个请求都要下满才回填）
+    private static let maxChunkBytes: Int64 = 2 * 1024 * 1024
 
     init(loadingRequest: AVAssetResourceLoadingRequest, remoteURL: URL, headers: [String: String]) {
         self.loadingRequest = loadingRequest

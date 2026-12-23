@@ -25,6 +25,8 @@ final class VLCPlaybackBackend: NSObject, VLCMediaPlayerDelegate {
     var onPlayingChanged: ((_ playing: Bool) -> Void)?
     var onEnded: (() -> Void)?
     var onFailure: ((_ message: String) -> Void)?
+    /// 失败判定前的等待时长；直连重试阶段设短一些，减少用户对着转圈的时间
+    var watchdogSeconds: TimeInterval = 10
 
     /// 用「用户播放意图」而非 libVLC 瞬时状态判断：4K 边下边播时状态会在
     /// Buffering/Playing 之间频繁抖动，直接用 player.isPlaying 会让菜单计时与播放按钮失灵
@@ -62,10 +64,10 @@ final class VLCPlaybackBackend: NSObject, VLCMediaPlayerDelegate {
         super.init()
         player.delegate = self
         player.drawable = videoView
-        // 缩短起播缓冲（4K 大文件靠 Range 边下边播，不需要预读 3 秒），
-        // 允许自签证书、断线重连、硬件解码与多线程软解
-        media.addOption(":network-caching=1200")
-        media.addOption(":file-caching=1000")
+        // 本地回环代理已负责转发与预读，libVLC 只需很小的解码缓冲即可出首帧；
+        // 之前 1200ms 会让 4K 高码率必须先攒够约 1.2 秒数据才开播，是「转圈久」的主因
+        media.addOption(":network-caching=600")
+        media.addOption(":file-caching=300")
         media.addOption(":http-reconnect")
         media.addOption(":no-tls-verify")
         media.addOption(":avcodec-hw=any")
@@ -92,10 +94,11 @@ final class VLCPlaybackBackend: NSObject, VLCMediaPlayerDelegate {
         playingIntent = true
         player.play()
         startProgressTimer()
-        // 20 秒内若完全没有任何视频输出/时间推进，才判定连接或解码失败并降级；
-        // 一旦开始出画就取消看门狗，避免误杀慢速起播的 4K 大文件
+        // 10 秒内若完全没有任何视频输出/时间推进，才判定连接或解码失败并降级；
+        // 一旦开始出画就取消看门狗，避免误杀慢速起播的 4K 大文件。
+        // 缩短到 10 秒是为了避免失败时用户长时间对着转圈（20 秒 + 直连重试会翻倍）
         watchdog?.invalidate()
-        watchdog = Timer.scheduledTimer(withTimeInterval: 20, repeats: false) { [weak self] _ in
+        watchdog = Timer.scheduledTimer(withTimeInterval: watchdogSeconds, repeats: false) { [weak self] _ in
             guard let self = self, !self.readyReported else { return }
             self.reportFailure("解码器打开超时，请确认服务器地址、账号与视频格式")
         }

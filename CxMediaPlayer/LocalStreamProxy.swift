@@ -21,6 +21,7 @@ final class LocalStreamProxy {
         queue.async {
             self.targetURL = remoteURL
             self.targetHeaders = headers
+            ProxySession.shared.warmUp(remoteURL: remoteURL, headers: headers)
             // 切换素材时终止上一路转发，避免旧请求占用带宽拖慢 4K 起播
             let stale = self.handlers.values
             self.handlers.removeAll()
@@ -38,8 +39,13 @@ final class LocalStreamProxy {
 
     private func makeLocalURL() -> URL? {
         guard port > 0 else { return nil }
-        let name = targetURL?.lastPathComponent ?? "video"
-        return URL(string: "http://127.0.0.1:\(port)/\(name)")
+        // 代理内部由 targetURL 决定取哪个文件，本地 path 无需复刻远端文件名。
+        // 用纯 ASCII 固定路径，避免中文/空格/特殊字符让 URL(string:) 返回 nil，
+        // 进而静默退回 VLC 直连（自签证书会失败）→ 整段下载缓存，4K 就变得极慢。
+        let raw = targetURL?.pathExtension.lowercased() ?? ""
+        let ascii = raw.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
+        let ext = ascii && !raw.isEmpty ? raw : "webm"
+        return URL(string: "http://127.0.0.1:\(port)/stream.\(ext)")
     }
 
     private func startListener() {
@@ -111,7 +117,12 @@ private final class ProxySession: NSObject, URLSessionDataDelegate {
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.timeoutIntervalForRequest = 60
         config.httpMaximumConnectionsPerHost = 8
-        return URLSession(configuration: config, delegate: self, delegateQueue: nil)
+        // 并发 delegate 队列：4K 起播/seek 时会有多条 Range 转发，
+        // 串行队列会让 didReceive data 互相排队，直接拖慢首帧
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 4
+        queue.qualityOfService = .userInitiated
+        return URLSession(configuration: config, delegate: self, delegateQueue: queue)
     }()
     private let lock = NSLock()
     private var handlers: [Int: ProxyConnection] = [:]
@@ -128,6 +139,17 @@ private final class ProxySession: NSObject, URLSessionDataDelegate {
         lock.lock()
         handlers.removeValue(forKey: task.taskIdentifier)
         lock.unlock()
+    }
+
+    /// 连接预热：在 libVLC 真正来连之前先完成 WebDAV 的 TLS / Basic 握手，
+    /// 并把一条可复用的连接放进共享连接池，减少首个 Range 请求的 RTT。
+    /// 该任务没有 handler 映射，回调会被安全忽略。
+    func warmUp(remoteURL: URL, headers: [String: String]) {
+        var request = URLRequest(url: remoteURL)
+        request.timeoutInterval = 20
+        for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
+        request.setValue("bytes=0-1", forHTTPHeaderField: "Range")
+        session.dataTask(with: request).resume()
     }
 
     private func handler(for task: URLSessionTask) -> ProxyConnection? {
@@ -181,9 +203,11 @@ private final class ProxyConnection: NSObject {
     private var headOnly = false
     private var closed = false
     private let lock = NSLock()
-    /// 发送背压：一次只投递一个数据块，避免 4K 高码率下 NWConnection 缓冲无限堆积
+    /// 有限并发发送：既避免 4K 高码率下 NWConnection 缓冲无限堆积，
+    /// 又不能串行到每次只发一块（那样会把转发限速成播放码率，起播明显变慢）
     private var pending = [Data]()
-    private var sending = false
+    private var inFlight = 0
+    private let maxInFlight = 6
 
     init(connection: NWConnection, remoteURL: URL, headers: [String: String]) {
         self.connection = connection
@@ -235,11 +259,20 @@ private final class ProxyConnection: NSObject {
         lock.lock()
         if closed { lock.unlock(); return }
         pending.append(data)
-        if sending { lock.unlock(); return }
-        sending = true
-        let next = pending.removeFirst()
         lock.unlock()
-        write(next)
+        pump()
+    }
+
+    private func pump() {
+        var batch = [Data]()
+        lock.lock()
+        while !closed, inFlight < maxInFlight, !pending.isEmpty {
+            let next = pending.removeFirst()
+            inFlight += 1
+            batch.append(next)
+        }
+        lock.unlock()
+        for chunk in batch { write(chunk) }
     }
 
     private func write(_ data: Data) {
@@ -247,14 +280,9 @@ private final class ProxyConnection: NSObject {
             guard let self = self else { return }
             if error != nil { self.close(); return }
             self.lock.lock()
-            if self.closed || self.pending.isEmpty {
-                self.sending = false
-                self.lock.unlock()
-                return
-            }
-            let next = self.pending.removeFirst()
+            self.inFlight -= 1
             self.lock.unlock()
-            self.write(next)
+            self.pump()
         })
     }
 

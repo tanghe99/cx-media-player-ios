@@ -1464,13 +1464,14 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             self.handleVLCFailure(message, token: token)
         }
 
+        backend.watchdogSeconds = proxyMode ? 10 : 6
         showLoadingOverlay(text: "正在连接视频…")
         updatePlayPauseIcon()
         updateFunctionButtons()
         updateProgress(time: .zero)
         backend.play()
-        // 起播超过 6 秒时给出明确阶段提示，便于区分「连接慢」「缓冲慢」「下载缓存慢」
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+        // 2.5 秒还没出首帧就切阶段提示，避免用户长时间只看到一个转圈
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
             guard let self = self, self.loadToken == token, self.vlcMode,
                   !self.loadingView.isHidden, self.vlc?.isReady == false else { return }
             self.loadingLabel.text = "正在缓冲 4K 视频…"
@@ -1503,8 +1504,9 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         guard token == loadToken else { return }
         streamingRemote = true
         let playerItem = AVPlayerItem(asset: asset)
-        // 4K/高码率需要更充足的前向缓冲，避免边下边播时频繁卡在缓冲
-        playerItem.preferredForwardBufferDuration = 20
+        // 数据由 WebDAVResourceLoader 分块代发，不需要 AVPlayer 预攒 20 秒；
+        // 4K 高码率下 20 秒前向缓冲意味着起播前先下几十 MB，是「转圈久」的直接原因
+        playerItem.preferredForwardBufferDuration = 3
         itemObservation = playerItem.observe(\.status, options: [.new]) { [weak self] item, _ in
             DispatchQueue.main.async {
                 guard let self = self, self.loadToken == token else { return }
@@ -1549,11 +1551,11 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     }
 
     private func downloadAndPlay(_ item: MediaItem, token: Int) {
-        showLoadingOverlay(text: "正在加载视频…")
+        showLoadingOverlay(text: "正在下载缓存…")
         VideoLoader.shared.load(item: item, progress: { [weak self] ratio in
             guard let self = self, self.loadToken == token else { return }
             let percent = Int(max(0, min(1, ratio)) * 100)
-            self.loadingLabel.text = "正在加载视频 \(percent)%"
+            self.loadingLabel.text = "已缓存 \(percent)%"
         }, completion: { [weak self] result in
             guard let self = self, self.loadToken == token else { return }
             switch result {
