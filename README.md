@@ -7,7 +7,7 @@
 ## 已实现功能（与 Android 版对应）
 
 - 首页位置分区：启动后先进入「我的媒体」首页，分四区展示位置入口：
-  - **导入**：把本机照片与视频导入到已保存 WebDAV 账户的指定文件夹。可用系统相册选择器（PHPicker，无需相册权限）或文件 App 多选，逐级选目标目录后串行 PUT 上传，显示文件名与进度；同名文件自动改名避免覆盖，自签证书与 Basic 鉴权复用已验证的会话。
+  - **导入**：把本机照片与视频导入到已保存 WebDAV 账户的指定文件夹。可用系统相册选择器（PHPicker，无需相册权限）或文件 App 多选，逐级选目标目录后串行 PUT 上传，显示文件名与进度；同名文件自动改名避免覆盖，自签证书与 Basic 鉴权复用已验证的会话。导入流程中可在任意层级新建文件夹：导航栏 `folder.badge.plus` 或 `+` 菜单里的「新建文件夹」，用 `MKCOL` 创建（校验空名、`/`、反斜杠与同名冲突），创建成功后自动进入新文件夹，直接点 `+` 即可导入。
   - **WebDAV 账户**：直接列出已保存账户的名称与地址，点击即进入该账户根目录；右上角 + 可新增，左滑可编辑/删除。
   - **其他网盘**：SMB 共享、FTP 位置的名称与地址，点击进入目录浏览；SMB 未填共享名时先自动列出服务器上的共享。
   - **本机与系统目录**：App 文档目录，以及通过系统文件选择器打开 iCloud Drive / 我的 iPhone / 其他 App 文件夹。
@@ -94,7 +94,7 @@ cd build && zip -qr CxMediaPlayer-unsigned.ipa Payload
 |---|---|
 | 未签名 IPA | `CxMediaPlayer-unsigned-v<版本>.ipa`（如 `CxMediaPlayer-unsigned-v3.0.ipa`） |
 | 完整 Xcode 工程 | `CxMediaPlayer-iOS-v<版本>.zip`（如 `CxMediaPlayer-iOS-v3.0.zip`） |
-| GitHub Actions 工件 | `CxMediaPlayer-unsigned-ipa-v<版本>-b<构建号>` |
+| GitHub Actions 工件 | `CxMediaPlayer-unsigned-ipa-v<版本>-b<构建号>-<runner>`（多 macOS runner 矩阵并行，任一成功即可取件） |
 
 每次升版本需同时更新 `MARKETING_VERSION` 与 `CURRENT_PROJECT_VERSION`，交付文件与 CI 工件名会随之带上新版本号，不再使用无版本号的固定文件名。
 

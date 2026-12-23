@@ -14,6 +14,7 @@ final class WebDAVImportViewController: UITableViewController, PHPickerViewContr
     private var directories: [WebDAVEntry] = []
     private var existingNames: Set<String> = []
 
+    private var importButton: UIBarButtonItem?
     private var uploadQueue: [(url: URL, name: String)] = []
     private var uploadedCount = 0
     private var failedNames: [String] = []
@@ -46,8 +47,15 @@ final class WebDAVImportViewController: UITableViewController, PHPickerViewContr
         refreshControl = UIRefreshControl()
         refreshControl?.addTarget(self, action: #selector(reload), for: .valueChanged)
         if client != nil {
-            navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .add,
-                                                               target: self, action: #selector(importTapped))
+            let folderItem = UIBarButtonItem(image: UIImage(systemName: "folder.badge.plus"),
+                                             style: .plain, target: self,
+                                             action: #selector(createFolderTapped))
+            folderItem.accessibilityLabel = "新建文件夹"
+            let importItem = UIBarButtonItem(barButtonSystemItem: .add,
+                                             target: self, action: #selector(importTapped))
+            importItem.accessibilityLabel = "导入文件"
+            importButton = importItem
+            navigationItem.rightBarButtonItems = [folderItem, importItem]
             reload()
         } else {
             accounts = WebDAVAccountStore.shared.accounts
@@ -93,14 +101,14 @@ final class WebDAVImportViewController: UITableViewController, PHPickerViewContr
     }
 
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        return client == nil ? "已保存的账户" : "子文件夹（选择目标后点右上角 + 导入）"
+        return client == nil ? "已保存的账户" : "子文件夹（可新建文件夹，选择目标后点右上角 + 导入）"
     }
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         if client == nil {
             return "导入的照片与视频会上传到所选账户的指定文件夹，不会改动本机相册。"
         }
-        return "当前位置：/\(path)\n同名文件会自动改名，避免覆盖服务器上已有内容。"
+        return "当前位置：/\(path)\n点右上角文件夹按钮可新建目标文件夹；同名文件会自动改名，避免覆盖服务器上已有内容。"
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
@@ -166,6 +174,9 @@ final class WebDAVImportViewController: UITableViewController, PHPickerViewContr
 
     @objc private func importTapped() {
         let sheet = UIAlertController(title: "导入到当前文件夹", message: "当前位置：/\(path)", preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: "新建文件夹（导入到新文件夹）", style: .default) { [weak self] _ in
+            self?.promptCreateFolder()
+        })
         sheet.addAction(UIAlertAction(title: "从相册选择照片与视频", style: .default) { [weak self] _ in
             self?.presentPhotoPicker()
         })
@@ -173,8 +184,59 @@ final class WebDAVImportViewController: UITableViewController, PHPickerViewContr
             self?.presentFilePicker()
         })
         sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
-        sheet.popoverPresentationController?.barButtonItem = navigationItem.rightBarButtonItem
+        sheet.popoverPresentationController?.barButtonItem = importButton ?? navigationItem.rightBarButtonItem
         present(sheet, animated: true)
+    }
+
+    // MARK: - 新建目标文件夹
+
+    @objc private func createFolderTapped() {
+        promptCreateFolder()
+    }
+
+    /// 导入流程内直接新建文件夹：MKCOL 成功后自动进入该文件夹，点 + 即可上传本机照片/视频。
+    private func promptCreateFolder() {
+        guard let client = client else { return }
+        let alert = UIAlertController(title: "新建文件夹",
+                                      message: "将在「/\(path)」中创建，创建后会自动进入该文件夹",
+                                      preferredStyle: .alert)
+        alert.addTextField { field in
+            field.placeholder = "文件夹名称"
+            field.autocorrectionType = .no
+            field.autocapitalizationType = .none
+        }
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(UIAlertAction(title: "创建", style: .default) { [weak self] _ in
+            guard let self = self else { return }
+            let name = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !name.isEmpty, !name.contains("/"), !name.contains("\\") else {
+                self.showAlert("名称无效", "文件夹名称不能为空，也不能包含 / 或 \\")
+                return
+            }
+            guard !self.existingNames.contains(name) else {
+                self.showAlert("无法创建", "当前目录下已存在同名文件或文件夹")
+                return
+            }
+            client.createDirectory(name: name, inPath: self.path) { [weak self] result in
+                guard let self = self else { return }
+                switch result {
+                case .success:
+                    self.existingNames.insert(name)
+                    self.reload()
+                    self.openFolder(named: name)
+                case .failure(let error):
+                    self.showAlert("新建文件夹失败", error.localizedDescription)
+                }
+            }
+        })
+        present(alert, animated: true)
+    }
+
+    private func openFolder(named name: String) {
+        guard let client = client else { return }
+        let next = path.isEmpty ? name : path + "/" + name
+        navigationController?.pushViewController(
+            WebDAVImportViewController(client: client, path: next, displayName: name), animated: true)
     }
 
     private func presentPhotoPicker() {
