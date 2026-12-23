@@ -7,7 +7,12 @@ on:
 
 jobs:
   build:
-    runs-on: macos-15
+    name: Build (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-15, macos-14]
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -59,5 +64,5 @@ jobs:
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: CxMediaPlayer-unsigned-ipa-v${{ steps.version.outputs.version }}-b${{ steps.version.outputs.build }}
+          name: CxMediaPlayer-unsigned-ipa-v${{ steps.version.outputs.version }}-b${{ steps.version.outputs.build }}-${{ matrix.os }}
           path: ${{ runner.temp }}/CxMediaPlayer-unsigned-v${{ steps.version.outputs.version }}.ipa
