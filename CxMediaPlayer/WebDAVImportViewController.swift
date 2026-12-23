@@ -5,7 +5,8 @@ import UniformTypeIdentifiers
 /// 把本机照片 / 视频导入到 WebDAV 文件夹。
 /// 第一层选择已保存的账户，之后逐级浏览目录，在目标文件夹点「导入」用系统相册选择器
 /// 多选照片与视频，串行 PUT 上传并显示进度。
-final class WebDAVImportViewController: UITableViewController, PHPickerViewControllerDelegate {
+final class WebDAVImportViewController: UITableViewController, PHPickerViewControllerDelegate,
+                                        UIDocumentPickerDelegate {
 
     private let client: WebDAVClient?
     private let path: String
@@ -164,6 +165,19 @@ final class WebDAVImportViewController: UITableViewController, PHPickerViewContr
     // MARK: - Import
 
     @objc private func importTapped() {
+        let sheet = UIAlertController(title: "导入到当前文件夹", message: "当前位置：/\(path)", preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: "从相册选择照片与视频", style: .default) { [weak self] _ in
+            self?.presentPhotoPicker()
+        })
+        sheet.addAction(UIAlertAction(title: "从文件 App 选择", style: .default) { [weak self] _ in
+            self?.presentFilePicker()
+        })
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        sheet.popoverPresentationController?.barButtonItem = navigationItem.rightBarButtonItem
+        present(sheet, animated: true)
+    }
+
+    private func presentPhotoPicker() {
         var config = PHPickerConfiguration()
         config.selectionLimit = 0   // 多选
         config.filter = .any(of: [.images, .videos])
@@ -183,8 +197,7 @@ final class WebDAVImportViewController: UITableViewController, PHPickerViewContr
     /// loadFileRepresentation 给出的临时文件在回调结束后即失效，
     /// 先同步复制到自己的临时目录，再串行上传。
     private func stage(_ results: [PHPickerResult]) {
-        let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("WebDAVUploads", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dir = Self.stagingDirectory()
         var staged: [(URL, String)] = []
         let group = DispatchGroup()
         let lock = NSLock()
@@ -209,17 +222,56 @@ final class WebDAVImportViewController: UITableViewController, PHPickerViewContr
             }
         }
         group.notify(queue: .main) { [weak self] in
-            guard let self = self, !staged.isEmpty else {
+            guard let self = self else { return }
+            if staged.isEmpty {
                 self.showAlert("导入失败", "无法读取所选照片或视频")
                 return
             }
-            self.uploadQueue = staged.map { (url: $0.0, name: self.uniqueName($0.1)) }
-            self.uploadedCount = 0
-            self.failedNames = []
-            self.isUploading = true
-            self.showBanner()
-            self.uploadNext()
+            self.startUpload(staged: staged)
         }
+    }
+
+    /// 文件 App 选择：把系统给的 URL 复制到自己的临时目录后走同一上传队列
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        var staged: [(URL, String)] = []
+        for (index, url) in urls.enumerated() {
+            let accessing = url.startAccessingSecurityScopedResource()
+            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+            let name = url.lastPathComponent
+            guard !name.isEmpty else { continue }
+            let dest = Self.stagingDirectory().appendingPathComponent("\(index)_" + name)
+            try? FileManager.default.removeItem(at: dest)
+            guard (try? FileManager.default.copyItem(at: url, to: dest)) != nil else { continue }
+            staged.append((dest, name))
+        }
+        if staged.isEmpty {
+            showAlert("导入失败", "无法读取所选文件")
+        } else {
+            startUpload(staged: staged)
+        }
+    }
+
+    private func presentFilePicker() {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.image, .movie, .video, .data],
+                                                    asCopy: true)
+        picker.delegate = self
+        picker.allowsMultipleSelection = true
+        present(picker, animated: true)
+    }
+
+    private static func stagingDirectory() -> URL {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("WebDAVUploads", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private func startUpload(staged: [(URL, String)]) {
+        uploadQueue = staged.map { (url: $0.0, name: uniqueName($0.1)) }
+        uploadedCount = 0
+        failedNames = []
+        isUploading = true
+        showBanner()
+        uploadNext()
     }
 
     private static func preferredType(_ provider: NSItemProvider) -> String {
