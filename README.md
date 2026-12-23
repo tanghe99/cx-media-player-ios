@@ -67,7 +67,19 @@ cd build && zip -qr CxMediaPlayer-unsigned.ipa Payload
 
 未签名 IPA 可用 AltStore / Sideloadly / TrollStore（视 iOS 版本）等工具自签安装；上架或 TestFlight 需要 Apple 开发者账号签名。
 
-也可以直接把工程推到 GitHub，使用 `.github/workflows/build-ipa.yml` 在 macOS runner 上自动构建并下载 `CxMediaPlayer-unsigned-ipa` 工件。
+也可以直接把工程推到 GitHub，使用 `.github/workflows/build-ipa.yml` 在 macOS runner 上自动构建并下载 `CxMediaPlayer-unsigned-ipa-v<版本>-b<构建号>` 工件。
+
+## 交付文件命名规则（以后每次迭代保持）
+
+版本号由 `CxMediaPlayer.xcodeproj/project.pbxproj` 中的 `MARKETING_VERSION` 决定，CI 会自动读取并写入产物名：
+
+| 产物 | 命名 |
+|---|---|
+| 未签名 IPA | `CxMediaPlayer-unsigned-v<版本>.ipa`（如 `CxMediaPlayer-unsigned-v3.0.ipa`） |
+| 完整 Xcode 工程 | `CxMediaPlayer-iOS-v<版本>.zip`（如 `CxMediaPlayer-iOS-v3.0.zip`） |
+| GitHub Actions 工件 | `CxMediaPlayer-unsigned-ipa-v<版本>-b<构建号>` |
+
+每次升版本需同时更新 `MARKETING_VERSION` 与 `CURRENT_PROJECT_VERSION`，交付文件与 CI 工件名会随之带上新版本号，不再使用无版本号的固定文件名。
 
 ## 目录结构
 

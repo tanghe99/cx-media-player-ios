@@ -15,6 +15,16 @@ jobs:
       - name: Show Xcode version
         run: xcodebuild -version
 
+      - name: Read app version
+        id: version
+        run: |
+          VERSION=$(sed -n 's/.*MARKETING_VERSION = \([^;]*\);.*/\1/p' CxMediaPlayer.xcodeproj/project.pbxproj | head -1 | tr -d '[:space:]')
+          BUILD=$(sed -n 's/.*CURRENT_PROJECT_VERSION = \([^;]*\);.*/\1/p' CxMediaPlayer.xcodeproj/project.pbxproj | head -1 | tr -d '[:space:]')
+          if [ -z "$VERSION" ] || [ -z "$BUILD" ]; then echo "无法从 pbxproj 读取版本号"; exit 1; fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "build=$BUILD" >> "$GITHUB_OUTPUT"
+          echo "App 版本 $VERSION (Build $BUILD)"
+
       - name: Resolve Swift packages (MobileVLCKit)
         run: |
           xcodebuild -resolvePackageDependencies \
@@ -44,10 +54,10 @@ jobs:
           mkdir -p "$RUNNER_TEMP/Payload"
           cp -R "$RUNNER_TEMP/CxMediaPlayer.xcarchive/Products/Applications/CxMediaPlayer.app" "$RUNNER_TEMP/Payload/"
           cd "$RUNNER_TEMP"
-          zip -qr CxMediaPlayer-unsigned.ipa Payload
+          zip -qr "CxMediaPlayer-unsigned-v${{ steps.version.outputs.version }}.ipa" Payload
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: CxMediaPlayer-unsigned-ipa
-          path: ${{ runner.temp }}/CxMediaPlayer-unsigned.ipa
+          name: CxMediaPlayer-unsigned-ipa-v${{ steps.version.outputs.version }}-b${{ steps.version.outputs.build }}
+          path: ${{ runner.temp }}/CxMediaPlayer-unsigned-v${{ steps.version.outputs.version }}.ipa
