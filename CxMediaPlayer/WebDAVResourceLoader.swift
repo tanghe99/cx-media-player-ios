@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import UniformTypeIdentifiers
 
 /// 通过 AVAssetResourceLoader 实现 WebDAV 视频的边下边播。
 /// AVPlayer 自己无法携带 Basic 鉴权头，也不信任 NAS 常见的自签名 HTTPS 证书；
@@ -88,6 +89,10 @@ private final class StreamTask: NSObject, URLSessionDataDelegate {
     private var skipBytes: Int64 = 0
     private var remainingBytes: Int64 = -1
 
+    /// 单次 Range 请求上限：4K 原片常达数 GB，AVPlayer 的"读到文件末尾"请求
+    /// 若一次拉完整个文件会耗尽缓冲与内存，这里按块响应，播到哪取到哪
+    private static let maxChunkBytes: Int64 = 8 * 1024 * 1024
+
     init(loadingRequest: AVAssetResourceLoadingRequest, remoteURL: URL, headers: [String: String]) {
         self.loadingRequest = loadingRequest
         self.remoteURL = remoteURL
@@ -122,25 +127,30 @@ private final class StreamTask: NSObject, URLSessionDataDelegate {
     private func beginRequest() {
         guard !finished else { return }
         var request = URLRequest(url: remoteURL)
-        request.httpMethod = isHeadOnly ? "HEAD" : "GET"
+        request.httpMethod = "GET"
         request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-        request.timeoutInterval = 30
+        request.timeoutInterval = 60
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         for (key, value) in headers {
             request.setValue(value, forHTTPHeaderField: key)
         }
-        if !isHeadOnly {
-            if requestsToEnd || requestedLength <= 0 || requestedLength > Int64.max - requestedOffset {
-                request.setValue("bytes=\(requestedOffset)-", forHTTPHeaderField: "Range")
-                remainingBytes = requestsToEnd ? -1 : requestedLength
+        // 探测文件信息用 1 字节 Range（比 HEAD 兼容性更好，可拿到 Content-Range 总长）
+        if isHeadOnly {
+            request.setValue("bytes=0-1", forHTTPHeaderField: "Range")
+            remainingBytes = 2
+        } else {
+            let length: Int64
+            if requestsToEnd || requestedLength <= 0 {
+                length = StreamTask.maxChunkBytes
             } else {
-                let end = requestedOffset + requestedLength - 1
-                request.setValue("bytes=\(requestedOffset)-\(end)", forHTTPHeaderField: "Range")
-                remainingBytes = requestedLength
+                length = min(requestedLength, StreamTask.maxChunkBytes)
             }
+            let end = requestedOffset + length - 1
+            request.setValue("bytes=\(requestedOffset)-\(end)", forHTTPHeaderField: "Range")
+            remainingBytes = length
         }
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 30
+        config.timeoutIntervalForRequest = 60
         config.timeoutIntervalForResource = 3600
         config.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         let session = URLSession(configuration: config, delegate: self, delegateQueue: workQueue)
@@ -193,7 +203,8 @@ private final class StreamTask: NSObject, URLSessionDataDelegate {
         }
 
         if let info = loadingRequest.contentInformationRequest {
-            info.contentType = StreamTask.mimeType(from: http, url: remoteURL)
+            // AVFoundation 需要 UTI（如 public.mpeg-4），传 MIME 会导致部分 4K/HEVC 容器识别失败
+            info.contentType = StreamTask.uti(from: http, url: remoteURL)
             info.isByteRangeAccessSupported = true
             if total > 0 {
                 info.contentLength = total
@@ -297,6 +308,17 @@ private final class StreamTask: NSObject, URLSessionDataDelegate {
         let callback = onFinish
         onFinish = nil
         callback?()
+    }
+
+    private static func uti(from http: HTTPURLResponse, url: URL) -> String {
+        let mime = mimeType(from: http, url: url)
+        if let type = UTType(mimeType: mime) {
+            return type.identifier
+        }
+        if let type = UTType(filenameExtension: url.pathExtension.lowercased()) {
+            return type.identifier
+        }
+        return UTType.mpeg4Movie.identifier
     }
 
     private static func mimeType(from http: HTTPURLResponse, url: URL) -> String {

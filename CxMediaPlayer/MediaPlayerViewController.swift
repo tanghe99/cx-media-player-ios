@@ -1277,6 +1277,8 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         guard token == loadToken else { return }
         streamingRemote = true
         let playerItem = AVPlayerItem(asset: asset)
+        // 4K/高码率需要更充足的前向缓冲，避免边下边播时频繁卡在缓冲
+        playerItem.preferredForwardBufferDuration = 20
         itemObservation = playerItem.observe(\.status, options: [.new]) { [weak self] item, _ in
             DispatchQueue.main.async {
                 guard let self = self, self.loadToken == token else { return }
@@ -1289,7 +1291,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
                         self.downloadAndPlayCurrentItem(token: token)
                     } else {
                         self.player?.pause()
-                        self.showPlaybackError(item.error?.localizedDescription ?? "视频格式不受支持")
+                        self.showPlaybackError(self.playbackErrorMessage(item.error))
                     }
                 default:
                     break
@@ -1344,6 +1346,18 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         loadingView.isHidden = false
     }
 
+    /// 把 AVFoundation 错误转成可读原因，便于判断 4K 视频是编码不支持还是网络/鉴权问题
+    private func playbackErrorMessage(_ error: Error?) -> String {
+        guard let error = error else { return "视频格式不受支持" }
+        let ns = error as NSError
+        var message = error.localizedDescription
+        if ns.domain == AVFoundationErrorDomain {
+            message += "\n(AVFoundation 错误码 \(ns.code)：编码或容器不被 iOS 原生播放器支持，"
+            message += "常见于 4K HEVC 10-bit、MKV/AVI 等，需要第三方解码器)"
+        }
+        return message
+    }
+
     private func startPlayback(url: URL, token: Int) {
         guard token == loadToken else { return }
         streamingRemote = false
@@ -1356,7 +1370,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
                     self.hideLoadingOverlay()
                 } else if item.status == .failed {
                     self.player?.pause()
-                    self.showPlaybackError(item.error?.localizedDescription ?? "视频格式不受支持")
+                    self.showPlaybackError(self.playbackErrorMessage(item.error))
                 }
             }
         }

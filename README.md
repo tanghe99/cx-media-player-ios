@@ -82,7 +82,7 @@ CxMediaPlayer-iOS/
 │  ├─ FileViewOptionsViewController.swift // 排列与排序设置
 │  ├─ WebDAVConnectViewController.swift  // WebDAV 连接表单（主机/端口/协议/账号）
 │  ├─ WebDAVAccountsViewController.swift // 已保存的 WebDAV 账户
-│  ├─ WebDAVResourceLoader.swift         // AVAssetResourceLoader 边下边播（鉴权/Range/自签证书）
+│  ├─ WebDAVResourceLoader.swift         // AVAssetResourceLoader 边下边播（鉴权/分块 Range/自签证书/UTI，支持 4K 大文件）
 │  ├─ VideoLoader.swift                  // 远程视频下载缓存与进度回调（流式播放失败时兜底）
 │  ├─ MediaPlayerViewController.swift    // 播放页：顶部返回/标题/更多（直达幻灯片设置）、右侧锁定与收起、底部进度+两排功能键，自动隐藏、双指缩放/放大拖动、亮度音量显示条、三态循环、幻灯片
 │  ├─ SlideshowOptionsViewController.swift
