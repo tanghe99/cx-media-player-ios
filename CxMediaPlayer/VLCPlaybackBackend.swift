@@ -17,6 +17,8 @@ final class VLCPlaybackBackend: NSObject, VLCMediaPlayerDelegate {
     private var endedReported = false
     private var fillMode = false
     private var fillApplied = false
+    private var playingIntent = true
+    private var lastReportedPlaying: Bool?
 
     var onReady: (() -> Void)?
     var onProgress: ((_ current: Double, _ duration: Double) -> Void)?
@@ -24,8 +26,11 @@ final class VLCPlaybackBackend: NSObject, VLCMediaPlayerDelegate {
     var onEnded: (() -> Void)?
     var onFailure: ((_ message: String) -> Void)?
 
-    var isPlaying: Bool { player.isPlaying }
+    /// 用「用户播放意图」而非 libVLC 瞬时状态判断：4K 边下边播时状态会在
+    /// Buffering/Playing 之间频繁抖动，直接用 player.isPlaying 会让菜单计时与播放按钮失灵
+    var isPlaying: Bool { playingIntent && !endedReported && !failureReported }
     var hasEnded: Bool { endedReported }
+    var isReady: Bool { readyReported }
 
     var rate: Float {
         get { player.rate }
@@ -57,14 +62,14 @@ final class VLCPlaybackBackend: NSObject, VLCMediaPlayerDelegate {
         super.init()
         player.delegate = self
         player.drawable = videoView
-        // 4K 高码率需要更充足的网络缓冲；同时允许自签证书、断线重连与硬件解码
-        media.addOption(":network-caching=3000")
-        media.addOption(":file-caching=3000")
-        media.addOption(":clock-jitter=0")
-        media.addOption(":clock-synchro=0")
+        // 缩短起播缓冲（4K 大文件靠 Range 边下边播，不需要预读 3 秒），
+        // 允许自签证书、断线重连、硬件解码与多线程软解
+        media.addOption(":network-caching=1200")
+        media.addOption(":file-caching=1000")
         media.addOption(":http-reconnect")
         media.addOption(":no-tls-verify")
         media.addOption(":avcodec-hw=any")
+        media.addOption(":avcodec-threads=0")
         player.media = media
     }
 
@@ -84,8 +89,11 @@ final class VLCPlaybackBackend: NSObject, VLCMediaPlayerDelegate {
 
     func play() {
         endedReported = false
+        playingIntent = true
         player.play()
         startProgressTimer()
+        // 20 秒内若完全没有任何视频输出/时间推进，才判定连接或解码失败并降级；
+        // 一旦开始出画就取消看门狗，避免误杀慢速起播的 4K 大文件
         watchdog?.invalidate()
         watchdog = Timer.scheduledTimer(withTimeInterval: 20, repeats: false) { [weak self] _ in
             guard let self = self, !self.readyReported else { return }
@@ -94,11 +102,13 @@ final class VLCPlaybackBackend: NSObject, VLCMediaPlayerDelegate {
     }
 
     func pause() {
+        playingIntent = false
         player.pause()
     }
 
     func replay() {
         endedReported = false
+        playingIntent = true
         player.stop()
         player.media = media
         player.position = 0
@@ -161,7 +171,7 @@ final class VLCPlaybackBackend: NSObject, VLCMediaPlayerDelegate {
         progressTimer?.invalidate()
         progressTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
             guard let self = self else { return }
-            if self.player.hasVideoOut && !self.readyReported {
+            if (self.player.hasVideoOut || self.currentSeconds > 0) && !self.readyReported {
                 self.markReady()
             }
             self.onProgress?(self.currentSeconds, self.durationSeconds)
@@ -196,25 +206,36 @@ final class VLCPlaybackBackend: NSObject, VLCMediaPlayerDelegate {
             switch self.player.state {
             case .playing:
                 self.markReady()
-                self.onPlayingChanged?(true)
-            case .paused, .stopped:
-                self.onPlayingChanged?(false)
+                self.notifyPlaying(true)
+            case .paused:
+                self.notifyPlaying(false)
             case .ended:
                 guard !self.endedReported else { return }
                 self.endedReported = true
-                self.onPlayingChanged?(false)
+                self.playingIntent = false
+                self.notifyPlaying(false)
                 self.onEnded?()
             case .error:
                 self.reportFailure("VLC 解码器无法打开该视频（格式、编码或网络鉴权问题）")
             default:
+                // Buffering / Opening / Stopped 不改播放意图，避免状态抖动打断菜单计时
                 break
             }
         }
     }
 
+    private func notifyPlaying(_ playing: Bool) {
+        guard lastReportedPlaying != playing else { return }
+        lastReportedPlaying = playing
+        onPlayingChanged?(playing)
+    }
+
     func mediaPlayerTimeChanged(_ aNotification: Notification) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
+            if self.currentSeconds > 0 && !self.readyReported {
+                self.markReady()
+            }
             self.onProgress?(self.currentSeconds, self.durationSeconds)
         }
     }

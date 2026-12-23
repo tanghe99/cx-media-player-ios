@@ -22,7 +22,8 @@
   - 2s / 3s / 4s / 5s / 10s / 15s 间隔；
   - 循环播放、随机播放；
   - 只遍历图片项，混合目录中会自动跳过视频；
-  - 设置保存在 `UserDefaults`，key 与 Android 原版一致（`slideshow_interval` / `slideshow_repeat` / `slideshow_shuffle`）。
+  - 图片切换效果（设置页「切换效果」可选）：左右滑动（默认）、渐变淡入、黑场淡出、缩放淡入、翻转、上下推入；
+  - 设置保存在 `UserDefaults`，key 与 Android 原版一致（`slideshow_interval` / `slideshow_repeat` / `slideshow_shuffle`），切换效果为 `slideshow_transition`。
 - WebDAV 远程图片/视频直接流式加载（带 Basic Auth 头），无需先下载到本地。
 
 ## 与 Android 版的差异 / iOS 限制
@@ -98,7 +99,8 @@ CxMediaPlayer-iOS/
 │  ├─ VLCPlaybackBackend.swift            // VLC 解码后端（WebM/MKV/AVI/4K，WebDAV Range 边下边播、进度/倍速/音量/填充）
 │  ├─ VideoLoader.swift                  // 远程视频下载缓存与进度回调（直连失败时兜底）
 │  ├─ MediaPlayerViewController.swift    // 播放页：顶部返回/标题/更多（直达幻灯片设置）、底部进度+两排功能键，自动隐藏、双指缩放/放大拖动、亮度音量显示条、三态循环、幻灯片
-│  ├─ SlideshowOptionsViewController.swift
+│  ├─ SlideshowOptionsViewController.swift  // 幻灯片设置（间隔/循环/随机/切换效果/停止）
+│  ├─ SlideshowTransition.swift               // 切换效果枚举与持久化
 │  └─ Info.plist
 ├─ .github/workflows/build-ipa.yml
 └─ README.md

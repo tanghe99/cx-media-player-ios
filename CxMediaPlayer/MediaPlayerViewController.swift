@@ -114,6 +114,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     private var slideIntervalMs = 4000
     private var slideRepeat = false
     private var slideShuffle = false
+    private var slideTransition: SlideshowTransition = .slide
 
     private let accentColor = UIColor(red: 0.32, green: 0.60, blue: 1.0, alpha: 1.0)
 
@@ -630,7 +631,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             guard items.indices.contains(currentIndex) else { return false }
             let kind = items[currentIndex].kind
             if kind == .image { return true }
-            return kind == .video && player != nil
+            return kind == .video && (player != nil || vlcMode)
         }
         return true
     }
@@ -987,7 +988,9 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     private func scheduleAutoHide() {
         cancelAutoHide()
         guard controlsVisible, !isScrubbing else { return }
-        if isCurrentItemVideo {
+        // VLC 边下边播时状态会在 Buffering/Playing 抖动，不能拿瞬时状态卡住菜单计时；
+        // 原生播放器仍按 timeControlStatus 判断
+        if isCurrentItemVideo && !vlcMode {
             guard isActivelyPlaying else { return }
         }
         // 播放期间（图片浏览同样适用）控制菜单只短暂显示 2 秒后自动隐藏，单击屏幕再重新显示 2 秒
@@ -1257,7 +1260,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
 
     // MARK: - Media display
 
-    private func showItem(at index: Int) {
+    private func showItem(at index: Int, transition: SlideshowTransition? = nil) {
         guard items.indices.contains(index) else { return }
         currentIndex = index
         let item = items[index]
@@ -1273,6 +1276,8 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         stageView.transform = .identity
         imageView.image = nil
         imageView.isHidden = true
+        imageView.alpha = 1
+        imageView.layer.removeAllAnimations()
 
         releasePlayer()
         streamingRemote = false
@@ -1303,7 +1308,11 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
                 let image = ImageLoader.load(item: item, maxDimension: maxDimension)
                 DispatchQueue.main.async {
                     guard token == self.loadToken else { return }
-                    self.imageView.image = image
+                    if let effect = transition, !effect.usesStageSlide {
+                        self.applyImageTransition(effect, image: image)
+                    } else {
+                        self.imageView.image = image
+                    }
                 }
             }
             if slideshowActive {
@@ -1380,12 +1389,11 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             guard let self = self, self.loadToken == token else { return }
             self.updatePlayPauseIcon()
             if playing {
+                // 恢复播放时菜单按 2 秒规则自动隐藏；不做自动弹出，
+                // 避免 VLC 缓冲抖动反复触发 setControlsVisible 造成菜单闪烁/竞态
                 if self.controlsVisible { self.scheduleAutoHide() }
             } else {
                 self.cancelAutoHide()
-                if !self.controlsVisible && !self.isScrubbing {
-                    self.setControlsVisible(true, animated: true)
-                }
             }
         }
         backend.onEnded = { [weak self] in
@@ -1397,11 +1405,17 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             self.handleVLCFailure(message, token: token)
         }
 
-        showLoadingOverlay(text: "正在缓冲视频…")
+        showLoadingOverlay(text: "正在连接视频…")
         updatePlayPauseIcon()
         updateFunctionButtons()
         updateProgress(time: .zero)
         backend.play()
+        // 起播超过 6 秒时给出明确阶段提示，便于区分「连接慢」「缓冲慢」「下载缓存慢」
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+            guard let self = self, self.loadToken == token, self.vlcMode,
+                  !self.loadingView.isHidden, self.vlc?.isReady == false else { return }
+            self.loadingLabel.text = "正在缓冲 4K 视频…"
+        }
     }
 
     private func handleVLCFailure(_ message: String, token: Int) {
@@ -1410,6 +1424,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         // 退回完整下载缓存，再用 VLC 从本地文件解码
         if let item = currentMediaItem, item.localURL == nil, !downloadFallbackUsed {
             downloadFallbackUsed = true
+            showLoadingOverlay(text: "直连失败，正在下载缓存…")
             downloadAndPlay(item, token: token)
         } else {
             showPlaybackError(message)
@@ -1722,6 +1737,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         slideIntervalMs = [2000, 3000, 4000, 5000, 10000, 15000].contains(stored) ? stored : 4000
         slideRepeat = ((defaults.object(forKey: "slideshow_repeat") as? Int) ?? 0) == 1
         slideShuffle = defaults.bool(forKey: "slideshow_shuffle")
+        slideTransition = SlideshowTransition.fromStored(defaults.object(forKey: "slideshow_transition") as? Int)
     }
 
     private func saveSlideshowPrefs() {
@@ -1729,6 +1745,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         defaults.set(slideIntervalMs, forKey: "slideshow_interval")
         defaults.set(slideRepeat ? 1 : 0, forKey: "slideshow_repeat")
         defaults.set(slideShuffle, forKey: "slideshow_shuffle")
+        defaults.set(slideTransition.rawValue, forKey: "slideshow_transition")
     }
 
     private func presentSlideshowOptions() {
@@ -1737,11 +1754,13 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         options.initialIntervalSeconds = slideIntervalMs / 1000
         options.initialRepeat = slideRepeat
         options.initialShuffle = slideShuffle
-        options.onStart = { [weak self] seconds, repeatAll, shuffle in
+        options.initialTransition = slideTransition
+        options.onStart = { [weak self] seconds, repeatAll, shuffle, effect in
             guard let self = self else { return }
             self.slideIntervalMs = seconds * 1000
             self.slideRepeat = repeatAll
             self.slideShuffle = shuffle
+            self.slideTransition = effect
             self.saveSlideshowPrefs()
             self.startSlideshow()
         }
@@ -1836,10 +1855,52 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         }
         if target == currentIndex {
             scheduleSlideshow()
-        } else {
-            // 幻灯片播放使用左右滑动的换图动画
+        } else if slideTransition.usesStageSlide {
+            // 位移动画：左右滑动（默认）或上下推入
             let direction: CGFloat = target > currentIndex ? -1 : 1
-            switchTo(target, direction: direction, horizontal: true)
+            switchTo(target, direction: direction, horizontal: slideTransition == .slide)
+        } else {
+            // 渐变 / 黑场 / 缩放 / 翻转：在下一张图片加载完成后对画面做过渡动画
+            showItem(at: target, transition: slideTransition)
+        }
+    }
+
+    /// 图片加载完成后应用幻灯片切换效果
+    private func applyImageTransition(_ effect: SlideshowTransition, image: UIImage?) {
+        imageView.layer.removeAllAnimations()
+        switch effect {
+        case .fade:
+            UIView.transition(with: imageView, duration: 0.75,
+                              options: [.transitionCrossDissolve, .curveEaseInOut],
+                              animations: { self.imageView.image = image }, completion: nil)
+        case .fadeThroughBlack:
+            UIView.animate(withDuration: 0.32, delay: 0, options: [.curveEaseIn, .beginFromCurrentState]) {
+                self.imageView.alpha = 0
+            } completion: { _ in
+                self.imageView.image = image
+                UIView.animate(withDuration: 0.42, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
+                    self.imageView.alpha = 1
+                }
+            }
+        case .zoom:
+            imageView.image = image
+            imageView.alpha = 0
+            imageView.transform = CGAffineTransform(scaleX: 1.14, y: 1.14)
+            UIView.animate(withDuration: 0.72, delay: 0,
+                           usingSpringWithDamping: 0.88, initialSpringVelocity: 0.2,
+                           options: [.beginFromCurrentState, .allowUserInteraction]) {
+                self.imageView.alpha = 1
+                self.imageView.transform = .identity
+            } completion: { _ in
+                self.imageView.transform = .identity
+                self.imageView.alpha = 1
+            }
+        case .flip:
+            UIView.transition(with: imageView, duration: 0.72,
+                              options: [.transitionFlipFromRight, .curveEaseInOut],
+                              animations: { self.imageView.image = image }, completion: nil)
+        default:
+            imageView.image = image
         }
     }
 }

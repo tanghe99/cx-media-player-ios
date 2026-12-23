@@ -6,11 +6,14 @@ final class SlideshowOptionsViewController: UIViewController {
     private let segmented = UISegmentedControl(items: ["2s", "3s", "4s", "5s", "10s", "15s"])
     private let repeatSwitch = UISwitch()
     private let shuffleSwitch = UISwitch()
+    private let transitionButton = UIButton(type: .system)
 
     var initialIntervalSeconds: Int = 4
     var initialRepeat: Bool = false
     var initialShuffle: Bool = false
-    var onStart: ((Int, Bool, Bool) -> Void)?
+    var initialTransition: SlideshowTransition = .slide
+    private var selectedTransition: SlideshowTransition = .slide
+    var onStart: ((Int, Bool, Bool, SlideshowTransition) -> Void)?
     var onStop: (() -> Void)?
     var showsStopOption = false
     var onDismiss: (() -> Void)?
@@ -41,6 +44,19 @@ final class SlideshowOptionsViewController: UIViewController {
         segmented.selectedSegmentIndex = intervals.firstIndex(of: initialIntervalSeconds) ?? 2
         stack.addArrangedSubview(segmented)
 
+        let transitionLabel = UILabel()
+        transitionLabel.text = "切换效果"
+        transitionLabel.font = .preferredFont(forTextStyle: .subheadline)
+        transitionLabel.textColor = .secondaryLabel
+        stack.addArrangedSubview(transitionLabel)
+
+        selectedTransition = initialTransition
+        transitionButton.titleLabel?.font = .preferredFont(forTextStyle: .body)
+        transitionButton.contentHorizontalAlignment = .left
+        transitionButton.heightAnchor.constraint(equalToConstant: 38).isActive = true
+        updateTransitionMenu()
+        stack.addArrangedSubview(transitionButton)
+
         stack.addArrangedSubview(makeSwitchRow(title: "循环播放", toggle: repeatSwitch, isOn: initialRepeat))
         stack.addArrangedSubview(makeSwitchRow(title: "随机播放", toggle: shuffleSwitch, isOn: initialShuffle))
 
@@ -64,7 +80,19 @@ final class SlideshowOptionsViewController: UIViewController {
             stack.addArrangedSubview(stopButton)
         }
 
-        preferredContentSize = CGSize(width: 340, height: showsStopOption ? 380 : 330)
+        preferredContentSize = CGSize(width: 340, height: showsStopOption ? 450 : 400)
+    }
+
+    private func updateTransitionMenu() {
+        transitionButton.setTitle(selectedTransition.title + "  ⌄", for: .normal)
+        let actions = SlideshowTransition.allCases.map { effect in
+            UIAction(title: effect == selectedTransition ? "✓ " + effect.title : effect.title) { [weak self] _ in
+                self?.selectedTransition = effect
+                self?.updateTransitionMenu()
+            }
+        }
+        transitionButton.menu = UIMenu(title: "切换效果", children: actions)
+        transitionButton.showsMenuAsPrimaryAction = true
     }
 
     private func makeSwitchRow(title: String, toggle: UISwitch, isOn: Bool) -> UIView {
@@ -98,7 +126,7 @@ final class SlideshowOptionsViewController: UIViewController {
         let shuffle = shuffleSwitch.isOn
         let callback = onStart
         dismiss(animated: true) {
-            callback?(interval, repeatAll, shuffle)
+            callback?(interval, repeatAll, shuffle, self.selectedTransition)
             self.onDismiss?()
         }
     }
