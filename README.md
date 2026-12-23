@@ -3,6 +3,8 @@
 这是按 Android 改动版功能重写的原生 iOS 工程，使用 UIKit + AVFoundation，并通过 Swift Package 接入 MobileVLCKit（VLC 解码引擎，兼容 WebM/MKV/AVI 等格式）与 AMSMB2（SMB2/3 共享访问）；无 Storyboard。工程可以在 iPhone 和 iPad 上运行（`TARGETED_DEVICE_FAMILY = 1,2`，最低 iOS 14.0）。
 
 > 说明：APK 无法直接转换成 IPA，本工程是功能对应的 iOS 原生实现，不是原 APK 的二进制转换。
+>
+> **v4.3.1（Build 37）**：本版本从 **v4.3 基线**派生，只做「上下滑播放下一文件停顿感」专项优化，不包含 v4.4 的 9:16 竖版画框、也不包含 v4.5 的双指捏合缩小看原画幅功能。
 
 ## 已实现功能（与 Android 版对应）
 
@@ -23,7 +25,7 @@
 - 4K 播放丝滑：`clock-jitter=0` / `clock-synchro=0` / `drop-late-frames` / `skip-frames` 减少解码—显示排队抖动，VLC 进度回报节流到 0.2 秒避免主线程被 UI 更新拖慢；代理会话标记 `networkServiceType = .video`，连接预热任务补齐 Basic 鉴权与自签证书放行（此前预热任务握手必失败），连接池并发按设备分级（8–12）。
 - iPhone Air 适配：`Info.plist` 开启 `CADisableMinimumFrameDurationOnPhone` 解锁 ProMotion 120Hz；`DeviceProfile` 按屏幕原生分辨率（2736×1260）、最大刷新率、内存与核心数、发热状态分级，动态调节缩略图并发、内存缓存上限、代理连接数、VLC 网络缓存与动画时长；播放页继续使用 `safeAreaLayoutGuide` 适配灵动岛与 6.5 英寸屏。
 - 进度条拖动：拖动中只即时刷新时间文本，松手才提交一次 seek，并在 seek 后短暂忽略解码器回报的旧进度，避免 4K 网络流被连续 seek 请求堵死或滑块回跳。
-- 双指缩放 / 捏合缩小看原画幅：图片与视频（含 VLC 解码的 4K）均支持双指开合放大（1x–4x）、放大后双指/单指移动画面与惯性；反向捏合时画面先跟手轻微回缩并淡入模糊延展背景，缩到阈值（捏合 ≤0.82 或松手幅度 ≥0.6）即切到**完整原画幅**（`scaleAspectFit` / `resizeAspect` / `setFill(false)`），不再裁切。此状态是临时的：不改 `video_fill_mode` 默认偏好，切换素材或开始上下滑就自动回到 9:16 填充态，保证分页依旧无黑色间隔；原画幅态下双指张开（`scale > 1.12`）也可直接回到填充。右下角 `aspectratio` 按钮切换的仍是持久默认偏好。菜单显示 2 秒规则不变。
+- 双指缩放：图片与视频（含 VLC 解码的 4K）均支持双指开合缩放、放大后双指/单指移动画面与惯性，菜单显示 2 秒规则不变。
 - 播放菜单：独立的透明点击层接收单击，加载提示层不拦截触摸；单击必定显示菜单并自动隐藏（2 秒），VLC 缓冲状态抖动不干预菜单计时。
 - 图片 + 视频混合列表：点击任意图片或视频进入全屏播放器，列表按当前目录顺序播放，图片与视频可相互滑动切换。
 - 抖音式上下滑：
@@ -40,8 +42,8 @@
   - 只遍历图片项，混合目录中会自动跳过视频；
   - 图片切换效果（设置页「切换效果」可选）：左右滑动（默认）、渐变淡入、黑场淡出、缩放淡入、翻转、上下推入、滑屏渐变（双画面）；
   - 幻灯片左右滑双 view 渐变：播放页在 `imageView` 之上叠加 `nextImageView`，按手指位移实时设置第二画面 `alpha`（0→1）与轻微横向滑入，旧画面轻微变暗；松手达阈值补完渐变后直接提交，未达阈值一起回弹。选择「滑屏渐变（双画面）」自动切换时同样走两个 view 交叉淡入。
-  - **9:16 竖版画框**：播放页所有画面层（`playerContainer` / `imageView` / `nextImageView`）贴在 `mediaFrame` 上：画框高度 = 屏高（即上下滑一屏的间距），宽度 = max(屏宽, 屏高×9/16)，居中后垂直铺满、水平超出部分由窗口裁掉；默认按竖版填充（`scaleAspectFill` / `resizeAspectFill`），相邻两屏首尾相接、无黑色间隔，`aspectratio` 按钮可切回完整显示；双指捏合缩小也会临时切到完整原画幅。画框最底层新增同素材的模糊延展背景（`frameBackdrop`：`UIImageView` 放大填充 + 系统模糊 + 暗化），只在原画幅态淡入，把画面之外的留白变成同色调背景而非纯黑，默认填充态完全透明不影响滑屏。相邻封面未就绪时先铺不透明兜底画面，也不露纯黑。
-  - **抖音式上下刷（照片 + 视频）**：普通模式上下滑是整屏分页吸附，不是淡入淡出。`nextImageView` 固定在当前画面下方/上方整整一屏处（`dualFadePaging`），整个 `stageView` 随手指 1:1 位移，两个画面无缝推入推出；松手按 `height * 0.12` 位移或 600 速度阈值以 0.20s 吸附到下一整屏，未达标回弹，首/末条用 0.3 橡胶阻尼。进入素材即后台预取前后两条画面（`neighborCovers`），图片预解码原图，视频用 `TransitionCoverLoader` 取首帧封面（预取缓存 → `VLCThumbnailGenerator` 磁盘缓存 → ResourceLoader 抽帧 → VLC 快照兜底）。提交视频时封面在 `showItem` 起播前就盖上，`showLoadingOverlay` 在封面展示期间不显示转圈，等 `hideLoadingOverlay()` 表示真正出帧再淡出（15 秒仍未出帧才恢复缓冲提示），实现「封面直接变画面」；滑动方向确定时还会用 `LocalStreamProxy.prefetch` 预连接下一条视频的 DNS/TLS/首个 Range 并提前启动本地回环监听（不切换代理目标、不断开当前播放）；进入素材时也会对前后相邻视频做同样预热，**减少上下滑后下一条的起播停顿**：预热任务现在读完 2 字节正常结束让连接回到共享池、提交分页时立刻暂停旧解码与拉流、先取消旧 Range 请求再释放播放器、吸附动画缩短到 0.20s，并且首帧若早于 0.15s 出画会延迟重试淡出封面（此前会丢信号导致封面卡住）。封面始终拿不到时回退原有位移动画。
+  - **抖音式上下刷（照片 + 视频）**：普通模式上下滑是整屏分页吸附，不是淡入淡出。`nextImageView` 固定在当前画面下方/上方整整一屏处（`dualFadePaging`），整个 `stageView` 随手指 1:1 位移，两个画面无缝推入推出；松手按 `height * 0.12` 位移或 600 速度阈值以 0.20s 吸附到下一整屏，未达标回弹，首/末条用 0.3 橡胶阻尼。进入素材即后台预取前后两条画面（`neighborCovers`），图片预解码原图，视频用 `TransitionCoverLoader` 取首帧封面（预取缓存 → `VLCThumbnailGenerator` 磁盘缓存 → ResourceLoader 抽帧 → VLC 快照兜底）。提交视频时封面在 `showItem` 起播前就盖上，`showLoadingOverlay` 在封面展示期间不显示转圈，等 `hideLoadingOverlay()` 表示真正出帧再淡出（15 秒仍未出帧才恢复缓冲提示），实现「封面直接变画面」；滑动方向确定时还会用 `LocalStreamProxy.prefetch` 预连接下一条视频的 DNS/TLS/首个 Range 并提前启动本地回环监听（不切换代理目标、不断开当前播放）；进入素材时也对前后相邻视频做同样预热。封面始终拿不到时回退原有位移动画。
+  - **v4.3.1 上下滑起播停顿专项优化**：① 预热任务从「收到响应头就 cancel」改为正常读完 2 字节结束，TLS/TCP 连接真正回到共享池供首个 Range 复用，`prepare` 命中预热时跳过重复握手；② 提交分页瞬间暂停旧解码与拉流，吸附动画 0.26s → 0.20s；③ `showItem` 先取消旧 `AVAssetResourceLoader` 的挂起 Range 再释放播放器，避免与下一素材抢连接池；④ 首帧若早于 0.15s 出画，改为延迟重试淡出封面（此前会丢信号导致封面定住十几秒），封面淡出 0.3s → 0.18s；⑤ VLC 首帧检测轮询 0.25s → 0.15s（进度文本仍按 0.2s 节流）。
   - 设置保存在 `UserDefaults`，key 与 Android 原版一致（`slideshow_interval` / `slideshow_repeat` / `slideshow_shuffle`），切换效果为 `slideshow_transition`。
 - WebDAV 远程图片/视频直接流式加载（带 Basic Auth 头），无需先下载到本地。
 

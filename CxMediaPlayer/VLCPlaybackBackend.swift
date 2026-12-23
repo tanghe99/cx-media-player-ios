@@ -194,7 +194,9 @@ final class VLCPlaybackBackend: NSObject, VLCMediaPlayerDelegate {
 
     private func startProgressTimer() {
         progressTimer?.invalidate()
-        progressTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+        // 0.15 秒轮询首帧（进度文本仍由 reportProgress 按 0.2 秒节流），
+        // 让封面在真正出画后尽快淡出，缩短上下滑后的「停一下」观感
+        progressTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
             guard let self = self else { return }
             if (self.player.hasVideoOut || self.currentSeconds > 0) && !self.readyReported {
                 self.markReady()
