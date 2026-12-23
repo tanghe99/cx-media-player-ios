@@ -2042,6 +2042,8 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     }
 
     private func fadeOutTransitionCover() {
+        // 手势期间 nextImageView 是抖音式分页的第二画面，绝不能被旧的出帧回调淡出
+        guard !dualFadeInteractive, !dualFadePaging else { return }
         guard !nextImageView.isHidden, nextImageView.image != nil else { return }
         transitionCoverToken += 1
         UIView.animate(withDuration: 0.3, delay: 0,
