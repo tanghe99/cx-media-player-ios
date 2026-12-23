@@ -15,6 +15,7 @@ final class LocalStreamProxy {
     private var targetHeaders: [String: String] = [:]
     private var handlers: [ObjectIdentifier: ProxyConnection] = [:]
     private var waiting: [(@Sendable (URL?) -> Void)] = []
+    private var prefetchedURL: URL?
 
     /// 只做 DNS/TCP/TLS 预连接（首个 Range 探测），不切换代理目标、不断开当前播放的转发。
     /// 抖音式滑屏在手指确定方向时即可对下一个 4K 视频调用，缩短起播等待。
@@ -24,12 +25,24 @@ final class LocalStreamProxy {
         }
     }
 
+    /// 预连接下一条素材：握手预热 + 提前启动本地回环监听，但绝不改 targetURL、
+    /// 也绝不关闭当前播放的转发连接，因此不会打断正在播放的视频。
+    func prefetch(remoteURL: URL, headers: [String: String]) {
+        queue.async {
+            ProxySession.shared.warmUp(remoteURL: remoteURL, headers: headers)
+            self.prefetchedURL = remoteURL
+            if self.listener == nil { self.startListener() }
+        }
+    }
+
     /// 启动（或复用）代理并返回本地地址；回调在主线程
     func prepare(remoteURL: URL, headers: [String: String], completion: @escaping (URL?) -> Void) {
         queue.async {
+            let alreadyWarmed = self.prefetchedURL == remoteURL
+            self.prefetchedURL = nil
             self.targetURL = remoteURL
             self.targetHeaders = headers
-            ProxySession.shared.warmUp(remoteURL: remoteURL, headers: headers)
+            if !alreadyWarmed { ProxySession.shared.warmUp(remoteURL: remoteURL, headers: headers) }
             // 切换素材时终止上一路转发，避免旧请求占用带宽拖慢 4K 起播
             let stale = self.handlers.values
             self.handlers.removeAll()
@@ -178,7 +191,9 @@ private final class ProxySession: NSObject, URLSessionDataDelegate {
                     didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
         guard let handler = handler(for: dataTask) else {
-            completionHandler(.cancel)
+            // 预热任务没有转发目标：让它正常读完这 2 个字节再结束，
+            // TLS/TCP 连接才会回到共享连接池，供下一条素材的首个 Range 复用
+            completionHandler(.allow)
             return
         }
         handler.handle(response: response, completion: completionHandler)

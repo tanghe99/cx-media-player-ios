@@ -80,6 +80,15 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     private var pinchStartScale: CGFloat = 1
     private var pinchStartTranslation: CGPoint = .zero
     private var pinchStartPoint: CGPoint = .zero
+    /// 捏合缩小时跟手的轻微预览缩量（0~1），超过阈值即切到完整原画幅
+    private var pinchShrink: CGFloat = 0
+    /// 捏合产生的临时「原画幅」态：不改变 UserDefaults 里的默认填充偏好，
+    /// 切换素材或开始分页时自动回到 9:16 填充态，保证上下滑依旧没有黑色间隔
+    private var fullFrameMode = false
+    private var effectiveFillMode: Bool { videoFillMode && !fullFrameMode }
+    /// 9:16 画框内的模糊延展背景：仅在完整原画幅态显示，避免缩小后露出死黑
+    private let frameBackdrop = UIView()
+    private let frameBackdropImage = UIImageView()
     private var panMode: PanMode = .none
     private var panAxisHorizontal = false
     private var panStartBrightness: CGFloat = 0.5
@@ -263,20 +272,55 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         mediaFrame.translatesAutoresizingMaskIntoConstraints = false
         stageView.addSubview(mediaFrame)
 
+        // 画框最底层的模糊延展背景：显示完整原画幅时，用它填满画面之外的区域，
+        // 避免纯黑留白；默认 9:16 填充态下完全透明，不影响无黑间隔的滑屏
+        frameBackdrop.alpha = 0
+        frameBackdrop.isUserInteractionEnabled = false
+        frameBackdrop.clipsToBounds = true
+        frameBackdrop.translatesAutoresizingMaskIntoConstraints = false
+        frameBackdropImage.contentMode = .scaleAspectFill
+        frameBackdropImage.clipsToBounds = true
+        frameBackdropImage.translatesAutoresizingMaskIntoConstraints = false
+        frameBackdrop.addSubview(frameBackdropImage)
+        let blur = UIVisualEffectView(effect: UIBlurEffect(style: .dark))
+        blur.isUserInteractionEnabled = false
+        blur.translatesAutoresizingMaskIntoConstraints = false
+        frameBackdrop.addSubview(blur)
+        let dim = UIView()
+        dim.backgroundColor = UIColor(white: 0.03, alpha: 0.38)
+        dim.isUserInteractionEnabled = false
+        dim.translatesAutoresizingMaskIntoConstraints = false
+        frameBackdrop.addSubview(dim)
+        NSLayoutConstraint.activate([
+            frameBackdropImage.leadingAnchor.constraint(equalTo: frameBackdrop.leadingAnchor),
+            frameBackdropImage.trailingAnchor.constraint(equalTo: frameBackdrop.trailingAnchor),
+            frameBackdropImage.topAnchor.constraint(equalTo: frameBackdrop.topAnchor),
+            frameBackdropImage.bottomAnchor.constraint(equalTo: frameBackdrop.bottomAnchor),
+            blur.leadingAnchor.constraint(equalTo: frameBackdrop.leadingAnchor),
+            blur.trailingAnchor.constraint(equalTo: frameBackdrop.trailingAnchor),
+            blur.topAnchor.constraint(equalTo: frameBackdrop.topAnchor),
+            blur.bottomAnchor.constraint(equalTo: frameBackdrop.bottomAnchor),
+            dim.leadingAnchor.constraint(equalTo: frameBackdrop.leadingAnchor),
+            dim.trailingAnchor.constraint(equalTo: frameBackdrop.trailingAnchor),
+            dim.topAnchor.constraint(equalTo: frameBackdrop.topAnchor),
+            dim.bottomAnchor.constraint(equalTo: frameBackdrop.bottomAnchor)
+        ])
+        mediaFrame.addSubview(frameBackdrop)
+
         playerContainer.backgroundColor = .black
         playerContainer.clipsToBounds = true
         playerContainer.translatesAutoresizingMaskIntoConstraints = false
         stageView.addSubview(playerContainer)
 
         imageView.backgroundColor = .black
-        imageView.contentMode = videoFillMode ? .scaleAspectFill : .scaleAspectFit
+        imageView.contentMode = effectiveFillMode ? .scaleAspectFill : .scaleAspectFit
         imageView.clipsToBounds = true
         imageView.translatesAutoresizingMaskIntoConstraints = false
         stageView.addSubview(imageView)
 
         // 第二画面：透明背景只让图片内容淡入，避免整块黑底盖住旧画面
         nextImageView.backgroundColor = .clear
-        nextImageView.contentMode = videoFillMode ? .scaleAspectFill : .scaleAspectFit
+        nextImageView.contentMode = effectiveFillMode ? .scaleAspectFill : .scaleAspectFit
         nextImageView.clipsToBounds = true
         nextImageView.isUserInteractionEnabled = false
         nextImageView.alpha = 0
@@ -302,6 +346,11 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             mediaFrame.centerYAnchor.constraint(equalTo: stageView.centerYAnchor),
             mediaFrame.heightAnchor.constraint(equalTo: stageView.heightAnchor),
             frameWidth,
+
+            frameBackdrop.leadingAnchor.constraint(equalTo: mediaFrame.leadingAnchor),
+            frameBackdrop.trailingAnchor.constraint(equalTo: mediaFrame.trailingAnchor),
+            frameBackdrop.topAnchor.constraint(equalTo: mediaFrame.topAnchor),
+            frameBackdrop.bottomAnchor.constraint(equalTo: mediaFrame.bottomAnchor),
 
             playerContainer.leadingAnchor.constraint(equalTo: mediaFrame.leadingAnchor),
             playerContainer.trailingAnchor.constraint(equalTo: mediaFrame.trailingAnchor),
@@ -745,6 +794,8 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         switch gesture.state {
         case .began:
             panMode = .undecided
+            // 开始分页就回到 9:16 填充态，保证上下滑两屏首尾相接、没有黑色间隔
+            if fullFrameMode { setFullFrameMode(false) }
             resetDualFade()
             imageView.layer.removeAllAnimations()
             playerContainer.layer.removeAllAnimations()
@@ -934,6 +985,24 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             pinchStartTranslation = zoomTranslation
             pinchStartPoint = gesture.location(in: view)
         case .changed:
+            // 捏合缩小：先给一点跟手的画面回缩 + 淡入延展背景，
+            // 缩到阈值就切换到「完整原画幅」（不再裁切），松手按幅度吸附
+            if gesture.scale < 1 && zoomScale <= 1.01 && effectiveFillMode {
+                let progress = max(0, min(1, (1 - gesture.scale) / 0.18))
+                pinchShrink = progress
+                updateFrameBackdropIfNeeded()
+                setFrameBackdropVisible(true)
+                applyZoomTransform()
+                if gesture.scale <= 0.82 {
+                    setFullFrameMode(true)
+                }
+                return
+            }
+            // 完整原画幅态下双指张开：回到 9:16 填充态
+            if fullFrameMode && gesture.scale > 1.12 {
+                setFullFrameMode(false)
+                return
+            }
             let newScale = max(1, min(4, pinchStartScale * gesture.scale))
             if newScale <= 1.005 {
                 zoomScale = 1
@@ -954,6 +1023,16 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             applyZoomTransform()
         case .ended, .cancelled, .failed:
             isPinching = false
+            if pinchShrink > 0 {
+                if pinchShrink >= 0.6 {
+                    setFullFrameMode(true)
+                } else {
+                    pinchShrink = 0
+                    setFrameBackdropVisible(false)
+                    applyZoomTransform()
+                }
+                return
+            }
             if zoomScale <= 1.02 {
                 resetZoom()
             } else {
@@ -965,15 +1044,74 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         }
     }
 
+    // MARK: - 画幅：填充 / 完整原画幅
+
+    /// 统一的画幅应用：图片、AVPlayer、VLC 三条链路保持同一显示方式
+    private func applyDisplayFillMode() {
+        let fill = effectiveFillMode
+        let mode: UIView.ContentMode = fill ? .scaleAspectFill : .scaleAspectFit
+        imageView.contentMode = mode
+        nextImageView.contentMode = mode
+        // 原画幅态下画面层自身的黑底会盖住延展背景，必须一起透明
+        let backdropColor: UIColor = fill ? .black : .clear
+        imageView.backgroundColor = backdropColor
+        playerContainer.backgroundColor = backdropColor
+        vlc?.videoView.backgroundColor = backdropColor
+        playerLayer?.videoGravity = fill ? .resizeAspectFill : .resizeAspect
+        vlc?.setFill(fill)
+        setFrameBackdropVisible(!fill)
+        updateFunctionButtons()
+    }
+
+    /// 捏合产生的临时原画幅态：不动 UserDefaults 默认填充偏好，切素材/分页自动复原
+    private func setFullFrameMode(_ on: Bool) {
+        guard fullFrameMode != on else { return }
+        fullFrameMode = on
+        resetZoom()
+        updateFrameBackdropIfNeeded()
+        applyDisplayFillMode()
+    }
+
+    /// 右下角画幅按钮：切换的是持久默认偏好
+    private func setDefaultFillMode(_ fill: Bool) {
+        videoFillMode = fill
+        fullFrameMode = false
+        UserDefaults.standard.set(fill, forKey: "video_fill_mode")
+        resetZoom()
+        applyDisplayFillMode()
+    }
+
+    private func setFrameBackdropVisible(_ visible: Bool) {
+        let target: CGFloat = visible ? 1 : 0
+        guard abs(frameBackdrop.alpha - target) > 0.01 else { return }
+        UIView.animate(withDuration: 0.18, delay: 0,
+                       options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
+            self.frameBackdrop.alpha = target
+        }
+    }
+
+    /// 延展背景用当前素材的画面（首帧封面 / 已解码图片），一次赋值不额外解码
+    private func updateFrameBackdropIfNeeded() {
+        if let image = imageView.image ?? nextImageView.image ?? neighborCovers[currentIndex] {
+            frameBackdropImage.image = image
+        }
+    }
+
     /// 当前内容（图片或视频画面）是否处于放大状态
     private var isZoomedContent: Bool {
         guard items.indices.contains(currentIndex) else { return false }
         return zoomScale > 1.01
     }
 
+    /// 当前画面层的统一变换：放大倍率 × 捏合缩小时的轻微跟手回缩
+    private func contentTransform(_ translation: CGPoint) -> CGAffineTransform {
+        let scale = zoomScale * (1 - 0.10 * pinchShrink)
+        return CGAffineTransform(translationX: translation.x, y: translation.y)
+            .scaledBy(x: scale, y: scale)
+    }
+
     private func applyZoomTransform() {
-        let transform = CGAffineTransform(translationX: zoomTranslation.x, y: zoomTranslation.y)
-            .scaledBy(x: zoomScale, y: zoomScale)
+        let transform = contentTransform(zoomTranslation)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if isCurrentItemVideo {
@@ -987,8 +1125,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     /// 松手后的惯性滑行：用 UIView 动画平滑过渡到目标位移
     private func animateZoomTranslation(to target: CGPoint, duration: TimeInterval) {
         zoomTranslation = target
-        let transform = CGAffineTransform(translationX: target.x, y: target.y)
-            .scaledBy(x: zoomScale, y: zoomScale)
+        let transform = contentTransform(target)
         UIView.animate(withDuration: duration, delay: 0,
                        options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
             if self.isCurrentItemVideo {
@@ -1002,6 +1139,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     private func resetZoom() {
         zoomScale = 1
         zoomTranslation = .zero
+        pinchShrink = 0
         imageView.transform = .identity
         playerContainer.transform = .identity
     }
@@ -1170,11 +1308,11 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
                               for: .normal)
         repeatButton.tintColor = repeatColor
         repeatButton.accessibilityLabel = repeatModeTitle(repeatMode)
-        let fitSymbol = videoFillMode ? "aspectratio.fill" : "aspectratio"
+        let fitSymbol = effectiveFillMode ? "aspectratio.fill" : "aspectratio"
         fitButton.setImage(UIImage(systemName: fitSymbol,
                                    withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)),
                             for: .normal)
-        fitButton.tintColor = videoFillMode ? accentColor : .white
+        fitButton.tintColor = effectiveFillMode ? accentColor : .white
         shuffleButton.tintColor = videoShuffle ? accentColor : .white
     }
 
@@ -1285,13 +1423,9 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     }
 
     @objc private func fitTapped() {
-        videoFillMode.toggle()
-        UserDefaults.standard.set(videoFillMode, forKey: "video_fill_mode")
-        playerLayer?.videoGravity = videoFillMode ? .resizeAspectFill : .resizeAspect
-        vlc?.setFill(videoFillMode)
-        imageView.contentMode = videoFillMode ? .scaleAspectFill : .scaleAspectFit
-        nextImageView.contentMode = videoFillMode ? .scaleAspectFill : .scaleAspectFit
-        updateFunctionButtons()
+        setDefaultFillMode(!effectiveFillMode)
+        showHint(effectiveFillMode ? "铺满画框" : "完整原画幅", symbol: "aspectratio",
+                 color: .white)
         scheduleAutoHide()
     }
 
@@ -1402,7 +1536,10 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
 
         loadToken += 1
         let token = loadToken
+        // 换素材一律回到默认 9:16 填充态，捏合看原画幅只对当前素材生效
+        fullFrameMode = false
         resetZoom()
+        applyDisplayFillMode()
         stageView.transform = .identity
         imageView.image = nil
         imageView.isHidden = true
@@ -1412,14 +1549,15 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         // 先盖封面再起播：起播过程中的转圈/黑屏都被封面遮住，实现抖音式「封面直接变画面」
         if let cover = transitionCover { presentTransitionCover(cover) }
 
+        // 先掐断旧素材未完成的 Range 请求，避免它们和下一素材的首帧请求抢连接池
+        resourceLoader?.cancelAll()
+        resourceLoader = nil
         releasePlayer()
         streamingRemote = false
         vlcFallbackUsed = false
         downloadFallbackUsed = false
         proxyMode = false
         directFallbackUsed = false
-        resourceLoader?.cancelAll()
-        resourceLoader = nil
         hideLoadingOverlay()
 
         refreshPanelVisibility()
@@ -1537,12 +1675,13 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         vlc = backend
         vlcMode = true
         backend.videoView.frame = playerContainer.bounds
+        backend.videoView.backgroundColor = effectiveFillMode ? .black : .clear
         backend.videoView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         playerContainer.addSubview(backend.videoView)
         playerContainer.isHidden = false
         backend.volume = lastVolume
         backend.rate = playbackSpeed
-        backend.setFill(videoFillMode)
+        backend.setFill(effectiveFillMode)
 
         backend.onReady = { [weak self] in
             guard let self = self, self.loadToken == token else { return }
@@ -1752,7 +1891,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         newPlayer.automaticallyWaitsToMinimizeStalling = true
         playerContainer.isHidden = false
         let layer = AVPlayerLayer(player: newPlayer)
-        layer.videoGravity = videoFillMode ? .resizeAspectFill : .resizeAspect
+        layer.videoGravity = effectiveFillMode ? .resizeAspectFill : .resizeAspect
         layer.frame = playerContainer.bounds
         playerContainer.layer.addSublayer(layer)
         playerLayer = layer
@@ -1949,7 +2088,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
            let scheme = remote.scheme?.lowercased(), scheme == "http" || scheme == "https" {
             // 手指已确定方向就预连接下一条视频（DNS/TLS/首个 Range），
             // 不改代理目标、不断开当前播放，提交时可直接复用连接起播
-            LocalStreamProxy.shared.warmUp(remoteURL: remote, headers: item.headers)
+            LocalStreamProxy.shared.prefetch(remoteURL: remote, headers: item.headers)
         }
         let cached = neighborCovers[index]
             ?? TransitionCoverLoader.cachedCover(for: item, maxDimension: dimension)
@@ -1979,6 +2118,12 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         neighborCovers = neighborCovers.filter { keep.contains($0.key) }
         for idx in neighbors where neighborCovers[idx] == nil {
             let item = items[idx]
+            // 相邻视频提前完成 DNS/TLS/Basic 握手并启动本地回环代理，
+            // 真正要播时首个 Range 请求不必再等待连接建立
+            if item.kind == .video, let remote = item.remoteURL,
+               let scheme = remote.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+                LocalStreamProxy.shared.prefetch(remoteURL: remote, headers: item.headers)
+            }
             DispatchQueue.global(qos: .userInitiated).async {
                 let image = TransitionCoverLoader.load(item: item, maxDimension: dimension)
                 DispatchQueue.main.async { [weak self] in
@@ -2063,13 +2208,15 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
 
     /// 松手后：已备好第二画面就把渐变补完，否则回退到原有位移动画
     private func commitPageSwitch(to index: Int, horizontal: Bool) {
+        // 已确定要换素材：立刻停掉旧解码与拉流，让 4K 首帧的 Range 请求不排队
+        pauseOldPlaybackForPaging()
         if dualFadeInteractive, dualFadeTargetIndex == index, let cover = dualFadeImage {
             let targetIsImage = items[index].kind == .image
             if dualFadePaging {
                 // 抖音式吸附：当前画面整屏推出，相邻画面顺势占满屏幕（无淡入淡出）
                 let height = max(1, view.bounds.height)
                 let targetY = index > currentIndex ? -height : height
-                UIView.animate(withDuration: 0.26, delay: 0,
+                UIView.animate(withDuration: 0.20, delay: 0,
                                options: [.curveEaseOut, .beginFromCurrentState]) {
                     self.stageView.transform = CGAffineTransform(translationX: 0, y: targetY)
                 } completion: { _ in
@@ -2114,6 +2261,12 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         }
     }
 
+    /// 分页已确定要换素材：先停掉旧解码与拉流，让 4K 首帧的 Range 请求不排队
+    private func pauseOldPlaybackForPaging() {
+        player?.pause()
+        vlc?.pause()
+    }
+
     /// 视频起播需要时间，封面先盖住播放器容器，实现「封面直接变画面」的抖音式衔接
     private func presentTransitionCover(_ image: UIImage) {
         let token = loadToken
@@ -2125,6 +2278,7 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         nextImageView.alpha = 1
         nextImageView.transform = .identity
         nextImageView.isHidden = false
+        updateFrameBackdropIfNeeded()
         // hideLoadingOverlay() 会在真正出帧时立即淡出；这里只做兜底轮询，
         // 缓冲期间一直保持封面，不闪转圈、不露黑屏
         scheduleCoverFallback(token: token, coverToken: coverToken, waited: 0)
@@ -2151,8 +2305,16 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
     private func fadeOutTransitionCover() {
         // 手势期间 nextImageView 是抖音式分页的第二画面，绝不能被旧的出帧回调淡出
         guard !dualFadeInteractive, !dualFadePaging else { return }
-        // showItem 起手的 hideLoadingOverlay 与封面安装只差几毫秒，不是出帧信号
-        guard Date().timeIntervalSince(coverInstalledAt) > 0.15 else { return }
+        // showItem 起手的 hideLoadingOverlay 与封面安装只差几毫秒，不是出帧信号。
+        // 若真出帧恰好早于 0.15 秒，不能丢掉这次信号（否则封面会卡住十几秒），
+        // 稍后重试一次即可，让「封面 → 画面」始终在首帧那一刻衔接
+        let elapsed = Date().timeIntervalSince(coverInstalledAt)
+        if elapsed <= 0.15 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + (0.16 - elapsed)) { [weak self] in
+                self?.fadeOutTransitionCover()
+            }
+            return
+        }
         guard !nextImageView.isHidden, nextImageView.image != nil else { return }
         transitionCoverToken += 1
         coverInstalledAt = .distantPast
