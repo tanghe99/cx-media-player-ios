@@ -60,6 +60,22 @@ enum DeviceProfile {
         return isHighPerformance ? 8 : 6
     }
 
+    /// 下一条视频预缓冲的头部字节数（容器头 + 前几帧）；不是整段下载
+    static var prefetchHeadBytes: Int64 {
+        if isThermallyThrottled { return 4 * 1024 * 1024 }
+        return isHighPerformance ? 12 * 1024 * 1024 : 8 * 1024 * 1024
+    }
+
+    /// 非 faststart 的 MP4 把 moov 放在文件末尾，补取尾部一小段
+    static var prefetchTailBytes: Int64 {
+        return 1024 * 1024
+    }
+
+    /// 预缓冲磁盘总量上限（最多保留 4 条素材）
+    static var prefetchCacheLimit: Int64 {
+        return isHighPerformance ? 64 * 1024 * 1024 : 32 * 1024 * 1024
+    }
+
     /// libVLC 网络缓存毫秒数：回环代理模式可小一些，直连需要更多抖动余量
     static func vlcNetworkCaching(proxyMode: Bool) -> Int {
         if isHighPerformance { return proxyMode ? 900 : 1400 }

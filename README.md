@@ -4,7 +4,7 @@
 
 > 说明：APK 无法直接转换成 IPA，本工程是功能对应的 iOS 原生实现，不是原 APK 的二进制转换。
 >
-> **v4.3.2（Build 38）**：本版本从 **v4.3 基线**派生，做「上下滑播放下一文件停顿感」专项优化，并修复 v4.3.1 引入的「滑动后下一视频一瞬间闪黑」。不包含 v4.4 的 9:16 竖版画框、也不包含 v4.5 的双指捏合缩小看原画幅功能。
+> **v4.3.3（Build 39）**：本版本从 **v4.3 基线**派生，做「上下滑播放下一文件停顿感」专项优化，修复 v4.3.1 引入的「滑动后下一视频一瞬间闪黑」，并新增**播放当前视频时后台预缓冲下一条视频首段字节**。不包含 v4.4 的 9:16 竖版画框、也不包含 v4.5 的双指捏合缩小看原画幅功能。
 
 ## 已实现功能（与 Android 版对应）
 
@@ -44,6 +44,7 @@
   - 幻灯片左右滑双 view 渐变：播放页在 `imageView` 之上叠加 `nextImageView`，按手指位移实时设置第二画面 `alpha`（0→1）与轻微横向滑入，旧画面轻微变暗；松手达阈值补完渐变后直接提交，未达阈值一起回弹。选择「滑屏渐变（双画面）」自动切换时同样走两个 view 交叉淡入。
   - **抖音式上下刷（照片 + 视频）**：普通模式上下滑是整屏分页吸附，不是淡入淡出。`nextImageView` 固定在当前画面下方/上方整整一屏处（`dualFadePaging`），整个 `stageView` 随手指 1:1 位移，两个画面无缝推入推出；松手按 `height * 0.12` 位移或 600 速度阈值以 0.20s 吸附到下一整屏，未达标回弹，首/末条用 0.3 橡胶阻尼。进入素材即后台预取前后两条画面（`neighborCovers`），图片预解码原图，视频用 `TransitionCoverLoader` 取首帧封面（预取缓存 → `VLCThumbnailGenerator` 磁盘缓存 → ResourceLoader 抽帧 → VLC 快照兜底）。提交视频时封面在 `showItem` 起播前就盖上，`showLoadingOverlay` 在封面展示期间不显示转圈；只有 `AVPlayerLayer.isReadyForDisplay` 或 VLC `hasVideoOut` 这两个真正出帧信号才会撤掉封面（15 秒仍未出帧才恢复缓冲提示），实现「封面直接变画面」；滑动方向确定时还会用 `LocalStreamProxy.prefetch` 预连接下一条视频的 DNS/TLS/首个 Range 并提前启动本地回环监听（不切换代理目标、不断开当前播放）；进入素材时也对前后相邻视频做同样预热。封面始终拿不到时回退原有位移动画。
   - **v4.3.1 上下滑起播停顿专项优化**：① 预热任务从「收到响应头就 cancel」改为正常读完 2 字节结束，TLS/TCP 连接真正回到共享池供首个 Range 复用，`prepare` 命中预热时跳过重复握手；② 提交分页瞬间暂停旧解码与拉流，吸附动画 0.26s → 0.20s；③ `showItem` 先取消旧 `AVAssetResourceLoader` 的挂起 Range 再释放播放器，避免与下一素材抢连接池；④ 首帧若早于 0.15s 出画，改为延迟重试淡出封面（此前会丢信号导致封面定住十几秒），封面淡出 0.3s → 0.18s；⑤ VLC 首帧检测轮询 0.25s → 0.15s（进度文本仍按 0.2s 节流）。
+  - **v4.3.3 下一条视频首段字节预缓冲（不是整段下载）**：当前素材已出帧后延时 1.2 秒，用独立的低优先级后台会话（`networkServiceType = .background`、单连接、串行）预取下一条视频的 `bytes=0~8/12MB`（容器头 + 前几帧），头部取完再补 `末尾 1MB`（非 faststart 的 MP4 把 moov 放文件尾）。数据按远端 offset 稀疏写入 `Caches/StreamPrefetch`，`StreamPrefetchCache` 用已覆盖区间索引 + LRU（最多 4 条、32/64MB 上限），鉴权头一起参与缓存 key。`WebDAVResourceLoader` 的 2MB 块请求与 `LocalStreamProxy` 的 Range 转发都先查缓存：完整命中就本地回填（AVFoundation 的内容信息探测也直接由缓存应答，零 RTT），未命中照旧走网络；代理路径命中时直接构造 206 响应回给 libVLC。手指确定方向时 `promote` 把在途预取提优先级并补启动；切换素材/离开页面取消无关预取，目标素材的预取结果保留。门控：当前仍在缓冲、幻灯片播放中或延时尚未到，一律不启动，避免与 4K 正在播放的拉流抢带宽。
   - **v4.3.2 闪黑修复**：v4.3.1 把「首帧早于 0.15s 就丢弃淡出信号」改成「延迟重试」后，`showItem` 起手的清理信号也被重放，导致封面在 0.16s 无条件淡出、露出黑色播放器容器，而 4K WebDAV 首帧通常要 0.3–2s。现改为：① `hideLoadingOverlay(fadeCover:)` 区分清理与出帧，起手清理、下载完成、`AVPlayerItem.readyToPlay`、VLC `onReady` 一律不淡出封面；② 新增 `AVPlayerLayer.isReadyForDisplay` KVO 与 VLC `onFirstFrame`（以 `hasVideoOut` 为唯一判据，`.playing` 状态与 `currentSeconds > 0` 不再算首帧）作为撤封面的唯一入口；③ 出帧后封面淡出 0.18s → 0.12s，底层已有画面，不留渐隐到黑底的变暗区间；④ VLC 看门狗触发时若已有视频输出则按就绪处理，避免收紧判据后慢速 4K 被误判失败降级下载。
   - 设置保存在 `UserDefaults`，key 与 Android 原版一致（`slideshow_interval` / `slideshow_repeat` / `slideshow_shuffle`），切换效果为 `slideshow_transition`。
 - WebDAV 远程图片/视频直接流式加载（带 Basic Auth 头），无需先下载到本地。
@@ -131,7 +132,9 @@ CxMediaPlayer-iOS/
 │  ├─ LocalStreamProxy.swift               // 本地回环 HTTP 代理：用 URLSession 转发 Range/鉴权/自签证书，VLC 只连 127.0.0.1
 │  ├─ VideoLoader.swift                  // 远程视频下载缓存与进度回调（直连失败时兜底）
 │  ├─ MediaPlayerViewController.swift    // 播放页：顶部返回/标题/更多（直达幻灯片设置）、底部进度+两排功能键，自动隐藏、双指缩放/放大拖动、亮度音量显示条、三态循环、幻灯片、上下/左右滑双 view 渐变（照片+视频）
-│  ├─ TransitionCoverLoader.swift         // 滑屏第二画面封面：图片解码、视频首帧（磁盘缓存快路径 → ResourceLoader 抽帧 → VLC 快照兜底）
+│  ├─ StreamPrefetchCache.swift          // 下一条视频首段字节预缓冲：区间索引、稀疏磁盘写、LRU 限额（不整段缓存）
+  ├─ StreamPrefetcher.swift             // 低优先级串行预取头部 8/12MB + 尾部 1MB，自签证书/Basic 鉴权、方向确定时提优先级
+  ├─ TransitionCoverLoader.swift         // 滑屏第二画面封面：图片解码、视频首帧（磁盘缓存快路径 → ResourceLoader 抽帧 → VLC 快照兜底）
 │  ├─ SystemPickerStyle.swift             // 系统文件/相册选择器统一全屏呈现 + 字体与图标缩小
 │  ├─ SlideshowOptionsViewController.swift  // 幻灯片设置（间隔/循环/随机/切换效果/停止）
 │  ├─ SlideshowTransition.swift               // 切换效果枚举与持久化

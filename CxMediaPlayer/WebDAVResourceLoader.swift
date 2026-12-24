@@ -127,6 +127,9 @@ private final class StreamTask: NSObject, URLSessionDataDelegate {
 
     private func beginRequest() {
         guard !finished else { return }
+        // 上一条视频播放期间已预缓冲的字节：命中就直接本地回填，首帧零网络 RTT
+        let cacheKey = StreamPrefetchCache.key(remoteURL: remoteURL, headers: headers)
+        if serveFromCache(key: cacheKey) { return }
         var request = URLRequest(url: remoteURL)
         request.httpMethod = "GET"
         request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
@@ -159,6 +162,41 @@ private final class StreamTask: NSObject, URLSessionDataDelegate {
         let dataTask = session.dataTask(with: request)
         self.task = dataTask
         dataTask.resume()
+    }
+
+    /// 只有请求区间被预缓冲完整覆盖才命中；未命中返回 false 走原网络路径
+    private func serveFromCache(key: String) -> Bool {
+        guard let snap = StreamPrefetchCache.shared.snapshot(key), snap.totalLength > 0 else {
+            return false
+        }
+        if isHeadOnly {
+            if let info = loadingRequest.contentInformationRequest {
+                info.contentType = StreamTask.uti(fromString: snap.contentType, url: remoteURL)
+                info.isByteRangeAccessSupported = true
+                info.contentLength = snap.totalLength
+            }
+            loadingRequest.finishLoading()
+            notifyFinish()
+            return true
+        }
+        let length: Int64
+        if requestsToEnd || requestedLength <= 0 {
+            length = StreamTask.maxChunkBytes
+        } else {
+            length = min(requestedLength, StreamTask.maxChunkBytes)
+        }
+        guard let payload = StreamPrefetchCache.shared.read(key: key,
+                                                            offset: requestedOffset,
+                                                            length: length) else { return false }
+        if let info = loadingRequest.contentInformationRequest {
+            info.contentType = StreamTask.uti(fromString: snap.contentType, url: remoteURL)
+            info.isByteRangeAccessSupported = true
+            info.contentLength = snap.totalLength
+        }
+        loadingRequest.dataRequest?.respond(with: payload)
+        loadingRequest.finishLoading()
+        notifyFinish()
+        return true
     }
 
     // MARK: - URLSessionDataDelegate
@@ -312,8 +350,15 @@ private final class StreamTask: NSObject, URLSessionDataDelegate {
     }
 
     private static func uti(from http: HTTPURLResponse, url: URL) -> String {
-        let mime = mimeType(from: http, url: url)
-        if let type = UTType(mimeType: mime) {
+        return uti(fromString: http.value(forHTTPHeaderField: "Content-Type"), url: url)
+    }
+
+    /// 预缓冲命中路径没有 HTTPURLResponse，用缓存里记的 MIME 推导 UTI
+    private static func uti(fromString contentType: String?, url: URL) -> String {
+        let mime = (contentType ?? "").components(separatedBy: ";").first?
+            .trimmingCharacters(in: .whitespaces).lowercased() ?? ""
+        if !mime.isEmpty, mime != "application/octet-stream", mime != "binary/octet-stream",
+           let type = UTType(mimeType: mime) {
             return type.identifier
         }
         if let type = UTType(filenameExtension: url.pathExtension.lowercased()) {

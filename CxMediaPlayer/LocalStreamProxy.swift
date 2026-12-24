@@ -305,12 +305,60 @@ private final class ProxyConnection: NSObject {
                 if value.hasPrefix("bytes=") { range = String(value.dropFirst(6)) }
             }
         }
+        // 上一条视频播放期间已预缓冲的字节：命中就本地构造 206 直接回给 libVLC
+        if serveFromCache(range: range) { return }
         var request = URLRequest(url: remoteURL)
         request.timeoutInterval = 60
         for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
         if let range = range { request.setValue("bytes=" + range, forHTTPHeaderField: "Range") }
         task = ProxySession.shared.dataTask(request, handler: self)
         task?.resume()
+    }
+
+    /// 只有整个 Range 落在预缓冲区间内才命中；未命中返回 false 走原转发路径
+    private func serveFromCache(range: String?) -> Bool {
+        let key = StreamPrefetchCache.key(remoteURL: remoteURL, headers: headers)
+        guard let snap = StreamPrefetchCache.shared.snapshot(key), snap.totalLength > 0 else {
+            return false
+        }
+        var lines = [String]()
+        var body: Data?
+        if let range = range, !range.isEmpty {
+            let parts = range.split(separator: "-", omittingEmptySubsequences: false)
+            guard parts.count == 2, let start = Int64(parts[0]), let end = Int64(parts[1]),
+                  end >= start, end < snap.totalLength else { return false }
+            let length = end - start + 1
+            guard let data = StreamPrefetchCache.shared.read(key: key, offset: start, length: length) else {
+                return false
+            }
+            lines.append("HTTP/1.1 206 Partial Content")
+            lines.append("Content-Range: bytes \(start)-\(end)/\(snap.totalLength)")
+            lines.append("Content-Length: \(length)")
+            body = data
+        } else if headOnly {
+            lines.append("HTTP/1.1 200 OK")
+            lines.append("Content-Length: \(snap.totalLength)")
+        } else {
+            // 无 Range 的 GET 需要整段数据，预缓冲从不整段缓存，交给网络转发
+            return false
+        }
+        lines.append("Content-Type: \(snap.contentType ?? "application/octet-stream")")
+        lines.append("Accept-Ranges: bytes")
+        lines.append("Connection: close")
+        let head = (lines.joined(separator: "\r\n") + "\r\n\r\n").data(using: .utf8) ?? Data()
+        headerSent = true
+        send(head)
+        if let body = body, !headOnly { send(body) }
+        closeAfterFlush()
+        return true
+    }
+
+    /// 内容按 Content-Length 发完再断开本地回环连接，避免 libVLC 等不到 EOF
+    private func closeAfterFlush() {
+        close()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            self?.connection.cancel()
+        }
     }
 
     private func send(_ data: Data) {

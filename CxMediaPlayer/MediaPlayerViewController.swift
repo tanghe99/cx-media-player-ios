@@ -1369,6 +1369,16 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         loadToken += 1
         let token = loadToken
         firstFrameHandledToken = -1
+        prefetchWorkItem?.cancel()
+        prefetchWorkItem = nil
+        // 正在预取的目标素材保留（它的字节马上要用），其余预取立刻让出带宽
+        if let remote = item.remoteURL,
+           let scheme = remote.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+            StreamPrefetcher.shared.cancelAll(
+                except: StreamPrefetchCache.key(remoteURL: remote, headers: item.headers))
+        } else {
+            StreamPrefetcher.shared.cancelAll()
+        }
         resetZoom()
         stageView.transform = .identity
         imageView.image = nil
@@ -1687,6 +1697,31 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
         firstFrameHandledToken = loadToken
         firstFrameObservation = nil
         hideLoadingOverlay()
+        // 当前素材已稳定出帧，才有余量在后台预缓冲下一条视频的开头字节
+        scheduleNextVideoPrefetch()
+    }
+
+    /// 当前视频出帧后延时启动下一条的首段预缓冲：延时是为了让当前播放先攒够缓冲，
+    /// 预取任务本身是低优先级单连接，不与 4K 正在播放的拉流抢带宽。
+    private var prefetchWorkItem: DispatchWorkItem?
+
+    private func scheduleNextVideoPrefetch() {
+        prefetchWorkItem?.cancel()
+        let token = loadToken
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, self.loadToken == token, !self.slideshowActive else { return }
+            // 当前仍在缓冲或已经离开播放页时不启动，避免拖慢正在起播的素材
+            if self.vlc != nil, self.vlc?.isReady == false { return }
+            let next = self.currentIndex + 1
+            guard self.items.indices.contains(next) else { return }
+            let item = self.items[next]
+            guard item.kind == .video, let remote = item.remoteURL,
+                  let scheme = remote.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https" else { return }
+            StreamPrefetcher.shared.prefetch(remoteURL: remote, headers: item.headers)
+        }
+        prefetchWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
     }
 
     private func showPlaybackError(_ message: String) {
@@ -1858,6 +1893,9 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
 
     private func cleanup() {
         stopSlideshow()
+        prefetchWorkItem?.cancel()
+        prefetchWorkItem = nil
+        StreamPrefetcher.shared.cancelAll()
         releasePlayer()
         streamingRemote = false
         resourceLoader?.cancelAll()
@@ -1943,6 +1981,10 @@ final class MediaPlayerViewController: UIViewController, UIGestureRecognizerDele
             // 手指已确定方向就预连接下一条视频（DNS/TLS/首个 Range）并提前起本地监听，
             // 不改代理目标、不断开当前播放，提交时可直接复用连接起播
             LocalStreamProxy.shared.prefetch(remoteURL: remote, headers: item.headers)
+            // 同时把它的字节预缓冲补齐/提优先级：滑过去时首段 Range 已经落在本地
+            let key = StreamPrefetchCache.key(remoteURL: remote, headers: item.headers)
+            StreamPrefetcher.shared.prefetch(remoteURL: remote, headers: item.headers)
+            StreamPrefetcher.shared.promote(key: key)
         }
         let cached = neighborCovers[index]
             ?? TransitionCoverLoader.cachedCover(for: item, maxDimension: dimension)
